@@ -40,6 +40,7 @@ namespace EdgePad
         private long _lastBatteryPollMs;
         private bool _batteryPolling;
         private BatteryInfo _battery;
+        private CursorMagnifier _magnifier;
         private Tray _tray;
         private bool _startHidden;
         private bool _reallyExit;
@@ -65,6 +66,7 @@ namespace EdgePad
             Brightness.Changed += OnBrightnessChanged;
             ClickSuppressor.Log += LogTrace;
             ClickSuppressor.EnsureInstalled();   // 钩子线程提前起好（不阻塞）：装到界面线程上会让全系统鼠标跟着界面重绘卡
+            _magnifier = new CursorMagnifier(Dispatcher);
             LogTrace("== EdgePad 启动 ==");
 
             ApplySettings();
@@ -91,6 +93,8 @@ namespace EdgePad
             ChkPalm.Unchecked += OnPalmChanged;
             ChkNoClick.Checked += OnNoClickChanged;
             ChkNoClick.Unchecked += OnNoClickChanged;
+            ChkShakeCursor.Checked += OnShakeCursorChanged;
+            ChkShakeCursor.Unchecked += OnShakeCursorChanged;
             BtnReset.Click += OnReset;
             BtnFloat.Click += (s, e) => ToggleMini();
             ContentRendered += (s, e) =>
@@ -426,6 +430,7 @@ namespace EdgePad
 
             try { _engine.Shutdown(); } catch { }
             try { _engine.S.Save(); } catch { }
+            try { if (_magnifier != null) { _magnifier.Dispose(); _magnifier = null; } } catch { }
             try { ClickSuppressor.Uninstall(); } catch { }
 
             var mini = _mini;
@@ -676,6 +681,8 @@ namespace EdgePad
             ChkFreeze.IsChecked = _engine.S.FreezeCursor;
             ChkSnap.IsChecked = _engine.S.SnapEdges;
             ChkNoClick.IsChecked = _engine.S.SuppressEdgeTapClick;
+            ChkShakeCursor.IsChecked = _engine.S.ShakeCursor;
+            if (_magnifier != null) _magnifier.Enabled = _engine.S.ShakeCursor;
             ChkTray.IsChecked = _engine.S.MinimizeToTray;
             ChkStartup.IsChecked = Autostart.IsEnabled();
             _engine.S.StartWithWindows = ChkStartup.IsChecked == true;
@@ -728,6 +735,15 @@ namespace EdgePad
             if (_applying) return;
             _engine.S.SuppressEdgeTapClick = ChkNoClick.IsChecked == true;
             if (!_engine.S.SuppressEdgeTapClick) ClickSuppressor.Disarm();
+            _engine.S.Save();
+        }
+
+        private void OnShakeCursorChanged(object sender, RoutedEventArgs e)
+        {
+            if (_applying) return;
+            _engine.S.ShakeCursor = ChkShakeCursor.IsChecked == true;
+            if (_magnifier != null) _magnifier.Enabled = _engine.S.ShakeCursor;
+            _engine.S.Save();
         }
 
         private void OnPalmChanged(object sender, RoutedEventArgs e)

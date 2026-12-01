@@ -904,6 +904,71 @@ namespace EdgePad
                 return drag5NoPinch.Moves >= 1 && drag5NoPinch.CycleCalls == 0 && drag5NoPinch.MaxCalls == 0;
             }, "移动=" + drag5NoPinch.Moves + " 切换=" + drag5NoPinch.CycleCalls);
 
+            // CN 晃动放大光标：快速左右折返触发
+            CheckBool(sb, "快速晃动鼠标触发放大定位", () =>
+            {
+                var sd = new ShakeDetector();
+                long t = 1000;
+                bool fired = false;
+                int[] xs = { 500, 620, 480, 630, 470, 610 };
+                foreach (var x in xs)
+                {
+                    if (sd.Feed(x, 400, t)) fired = true;
+                    t += 60;
+                }
+                return fired && sd.IsActive(t);
+            }, "快速左右晃动未触发放大");
+
+            // CO 单向快速甩动（无折返）不能误触发
+            CheckBool(sb, "单向快速甩鼠标不误触发放大", () =>
+            {
+                var sd = new ShakeDetector();
+                long t = 1000;
+                for (int i = 0; i < 15; i++)
+                {
+                    if (sd.Feed(100 + i * 160, 400, t)) return false;
+                    t += 16;
+                }
+                return !sd.IsActive(t);
+            }, "单向移动误触发了放大");
+
+            // CP 慢速来回移动（超出速度窗）不能误触发
+            CheckBool(sb, "慢速来回移动不误触发放大", () =>
+            {
+                var sd = new ShakeDetector();
+                long t = 1000;
+                int[] xs = { 500, 620, 480, 630, 470, 610 };
+                foreach (var x in xs)
+                {
+                    if (sd.Feed(x, 400, t)) return false;
+                    t += 400;
+                }
+                return !sd.IsActive(t);
+            }, "慢速移动误触发了放大");
+
+            // CQ 原地微小抖动不能误触发
+            CheckBool(sb, "微小抖动不误触发放大", () =>
+            {
+                var sd = new ShakeDetector();
+                long t = 1000;
+                for (int i = 0; i < 12; i++)
+                {
+                    if (sd.Feed(500 + (i % 2 == 0 ? 10 : -10), 400, t)) return false;
+                    t += 20;
+                }
+                return !sd.IsActive(t);
+            }, "微小抖动误触发了放大");
+
+            // CR 停止晃动超过保持时间后自动收回
+            CheckBool(sb, "停止晃动后自动收回放大", () =>
+            {
+                var sd = new ShakeDetector();
+                long t = 1000;
+                int[] xs = { 500, 620, 480, 630, 470, 610 };
+                foreach (var x in xs) { sd.Feed(x, 400, t); t += 60; }
+                return sd.IsActive(t) && !sd.IsActive(t + 600);
+            }, "停止晃动后未正确收回");
+
             sb.AppendLine();
             sb.AppendLine("结果：通过 " + _pass + " 项，失败 " + _fail + " 项");
 

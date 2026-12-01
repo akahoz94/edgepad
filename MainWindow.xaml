@@ -128,25 +128,29 @@
           </DockPanel>
         </Border>
 
-        <!-- 底部偏好快捷条（替代原先拥挤在顶栏的 4 个勾选项） -->
+        <!-- 底部偏好快捷条 -->
         <Border Grid.Row="1" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}"
                 BorderThickness="1" CornerRadius="14" Padding="14,11" Margin="0,12,0,0">
-          <UniformGrid Columns="4">
-            <StackPanel Margin="2,0,8,0">
+          <UniformGrid Columns="5">
+            <StackPanel Margin="2,0,6,0">
               <CheckBox x:Name="ChkFreeze" Content="冻结光标" IsChecked="True" FontWeight="Medium" Foreground="{StaticResource Text}"/>
               <TextBlock Text="手势期间锁定指针" Foreground="{StaticResource Dim}" FontSize="10.5" Margin="22,3,0,0"/>
             </StackPanel>
-            <StackPanel Margin="4,0,8,0">
+            <StackPanel Margin="4,0,6,0">
               <CheckBox x:Name="ChkSnap" Content="松手吸附" IsChecked="True" FontWeight="Medium" Foreground="{StaticResource Text}"/>
               <TextBlock Text="拖动窗口靠近贴边" Foreground="{StaticResource Dim}" FontSize="10.5" Margin="22,3,0,0"/>
             </StackPanel>
-            <StackPanel Margin="4,0,8,0">
+            <StackPanel Margin="4,0,6,0">
               <CheckBox x:Name="ChkPalm" Content="防误触区" IsChecked="True" FontWeight="Medium" Foreground="{StaticResource Text}"/>
               <TextBlock Text="右下角常驻手掌忽略" Foreground="{StaticResource Dim}" FontSize="10.5" Margin="22,3,0,0"/>
             </StackPanel>
-            <StackPanel Margin="4,0,2,0">
+            <StackPanel Margin="4,0,6,0">
               <CheckBox x:Name="ChkNoClick" Content="屏蔽边缘点击" IsChecked="True" FontWeight="Medium" Foreground="{StaticResource Text}"/>
               <TextBlock Text="双击时吞掉系统点击" Foreground="{StaticResource Dim}" FontSize="10.5" Margin="22,3,0,0"/>
+            </StackPanel>
+            <StackPanel Margin="4,0,2,0">
+              <CheckBox x:Name="ChkShakeCursor" Content="晃动放大光标" IsChecked="True" FontWeight="Medium" Foreground="{StaticResource Text}"/>
+              <TextBlock Text="快晃鼠标自动定位" Foreground="{StaticResource Dim}" FontSize="10.5" Margin="22,3,0,0"/>
             </StackPanel>
           </UniformGrid>
         </Border>

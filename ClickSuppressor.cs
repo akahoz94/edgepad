@@ -20,6 +20,7 @@ namespace EdgePad
     public static class ClickSuppressor
     {
         private const int WH_MOUSE_LL = 14;
+        private const int WM_MOUSEMOVE = 0x0200;
         private const int WM_LBUTTONDOWN = 0x0201;
         private const int WM_LBUTTONUP = 0x0202;
         private const int WM_LBUTTONDBLCLK = 0x0203;
@@ -91,6 +92,12 @@ namespace EdgePad
         public static long InstallMs { get { return _installMs; } }
 
         public static event Action<string> Log;
+
+        /// <summary>
+        /// 独立鼠标钩子线程上的高频移动回调 (x, y, tickMs)。
+        /// 订阅方必须极快返回（纯算术/无分配），切勿阻塞钩子线程。
+        /// </summary>
+        public static Action<int, int, long> MouseMoved;
 
         /// <summary>起钩子线程（幂等、不阻塞）。启动时调一次，之后全系统鼠标事件都走那个空闲线程。</summary>
         public static void EnsureInstalled()
@@ -178,7 +185,17 @@ namespace EdgePad
             if (nCode >= 0)
             {
                 int msg = wParam.ToInt32();
-                if ((msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK)
+                if (msg == WM_MOUSEMOVE)
+                {
+                    var cb = MouseMoved;
+                    if (cb != null)
+                    {
+                        int x = Marshal.ReadInt32(lParam, 0);
+                        int y = Marshal.ReadInt32(lParam, 4);
+                        cb(x, y, Environment.TickCount64);
+                    }
+                }
+                else if ((msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK)
                     && Environment.TickCount64 <= Volatile.Read(ref _suppressUntilMs))
                 {
                     _swallowed++;
