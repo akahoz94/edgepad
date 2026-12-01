@@ -65,6 +65,16 @@ namespace EdgePad
             _mini.Checked = miniShown;
         }
 
+        public void SetBattery(BatteryInfo info)
+        {
+            try
+            {
+                if (info == null) _icon.Text = "EdgePad · 触控板边缘手势";
+                else _icon.Text = "EdgePad · 触摸板电量 " + info.Percent + "%" + (info.Charging ? "（充电中）" : "");
+            }
+            catch { }
+        }
+
         public void Notify(string title, string text)
         {
             try { _icon.ShowBalloonTip(2500, title, text, WF.ToolTipIcon.Info); }

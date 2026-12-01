@@ -9,14 +9,22 @@ using System.Windows.Threading;
 namespace EdgePad
 {
     /// <summary>
-    /// 右下角的小提示条（截图完成之类）。要求：不抢焦点、不挡点击、1.6 秒后自己淡出。
+    /// 右下角的小提示条（截图完成、媒体键、屏幕亮度进度等）。要求：不抢焦点、不挡点击、自动淡出。
     /// </summary>
     public sealed class Toast : Window
     {
         private readonly DispatcherTimer _hold;
+        private readonly TextBlock _titleTb;
+        private readonly TextBlock _detailTb;
+        private readonly Border _barTrack;
+        private readonly Border _barFill;
+        private readonly bool _isProgress;
+        private const double BarWidth = 196;
 
-        public Toast(string title, string detail)
+        public Toast(string title, string detail, int? progressPercent = null)
         {
+            _isProgress = progressPercent.HasValue;
+
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
@@ -29,30 +37,74 @@ namespace EdgePad
             Opacity = 0;
 
             var stack = new StackPanel();
-            stack.Children.Add(new TextBlock
+            var header = new DockPanel();
+            _titleTb = new TextBlock
             {
                 Text = title,
-                Foreground = new SolidColorBrush(Color.FromRgb(0x7C, 0xFF, 0xB2)),
+                Foreground = new SolidColorBrush(_isProgress ? Color.FromRgb(0xC4, 0xB5, 0xFD) : Color.FromRgb(0x5E, 0xEA, 0xA8)),
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold
-            });
-            if (!string.IsNullOrEmpty(detail))
-                stack.Children.Add(new TextBlock
+            };
+            DockPanel.SetDock(_titleTb, Dock.Left);
+            header.Children.Add(_titleTb);
+
+            if (_isProgress)
+            {
+                _detailTb = new TextBlock
                 {
-                    Text = detail,
-                    Foreground = new SolidColorBrush(Color.FromRgb(0xBF, 0xBF, 0xCC)),
-                    FontSize = 11.5,
-                    Margin = new Thickness(0, 3, 0, 0),
-                    TextWrapping = TextWrapping.Wrap,
-                    MaxWidth = 300
-                });
+                    Text = progressPercent.Value + "%",
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xEF, 0xF1, 0xF7)),
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.SemiBold,
+                    HorizontalAlignment = HorizontalAlignment.Right
+                };
+                DockPanel.SetDock(_detailTb, Dock.Right);
+                header.Children.Add(_detailTb);
+                stack.Children.Add(header);
+
+                _barFill = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromRgb(0x8B, 0x6E, 0xFF)),
+                    CornerRadius = new CornerRadius(3),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Height = 6,
+                    Width = BarWidth * Math.Max(0, Math.Min(100, progressPercent.Value)) / 100.0
+                };
+                _barTrack = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromRgb(0x23, 0x26, 0x38)),
+                    CornerRadius = new CornerRadius(3),
+                    Width = BarWidth,
+                    Height = 6,
+                    Margin = new Thickness(0, 9, 0, 2),
+                    Child = _barFill
+                };
+                stack.Children.Add(_barTrack);
+            }
+            else
+            {
+                stack.Children.Add(header);
+                if (!string.IsNullOrEmpty(detail))
+                {
+                    _detailTb = new TextBlock
+                    {
+                        Text = detail,
+                        Foreground = new SolidColorBrush(Color.FromRgb(0xB4, 0xB8, 0xCC)),
+                        FontSize = 11.5,
+                        Margin = new Thickness(0, 4, 0, 0),
+                        TextWrapping = TextWrapping.Wrap,
+                        MaxWidth = 300
+                    };
+                    stack.Children.Add(_detailTb);
+                }
+            }
 
             Content = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(0xF2, 0x18, 0x18, 0x20)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0x7C, 0x5C, 0xFF)),
+                Background = new SolidColorBrush(Color.FromArgb(0xF5, 0x13, 0x15, 0x1F)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x70, 0x8B, 0x6E, 0xFF)),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(16, 11, 16, 11),
                 Child = stack
             };
@@ -76,14 +128,26 @@ namespace EdgePad
                 BeginAnimation(OpacityProperty, fade);
             };
 
-            _hold = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
+            _hold = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(_isProgress ? 1200 : 1400) };
             _hold.Tick += (s, e) =>
             {
                 _hold.Stop();
-                var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(260));
+                var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(240));
                 fade.Completed += (a, b) => { try { Close(); } catch { } };
                 BeginAnimation(OpacityProperty, fade);
             };
+            _hold.Start();
+        }
+
+        private void UpdateProgress(string title, int percent)
+        {
+            int pct = Math.Max(0, Math.Min(100, percent));
+            _titleTb.Text = title;
+            if (_detailTb != null) _detailTb.Text = pct + "%";
+            if (_barFill != null) _barFill.Width = BarWidth * pct / 100.0;
+            BeginAnimation(OpacityProperty, null);
+            Opacity = 1;
+            _hold.Stop();
             _hold.Start();
         }
 
@@ -94,6 +158,21 @@ namespace EdgePad
         {
             if (_current != null) { try { _current.Close(); } catch { } _current = null; }
             var t = new Toast(title, detail);
+            _current = t;
+            t.Closed += (s, e) => { if (ReferenceEquals(_current, t)) _current = null; };
+            try { t.Show(); } catch { _current = null; }
+        }
+
+        /// <summary>进度类 HUD（如屏幕亮度）：连续更新时原地刷新，不闪烁。</summary>
+        public static void ShowProgress(string title, int percent)
+        {
+            if (_current != null && _current._isProgress && _current.IsVisible)
+            {
+                _current.UpdateProgress(title, percent);
+                return;
+            }
+            if (_current != null) { try { _current.Close(); } catch { } _current = null; }
+            var t = new Toast(title, null, percent);
             _current = t;
             t.Closed += (s, e) => { if (ReferenceEquals(_current, t)) _current = null; };
             try { t.Show(); } catch { _current = null; }

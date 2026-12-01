@@ -59,13 +59,27 @@ namespace EdgePad
             new BindingDef { Key = "BR.tap3", Edge = "BR", Dir = "tap3", EdgeName = "右下角", DirName = "三击", Group = "tap" },
 
             // 全板
-            new BindingDef { Key = "PAD.drag",     Edge = "PAD", Dir = "drag",     EdgeName = "全板", DirName = "五指拖动", Group = "pad" },
-            new BindingDef { Key = "PAD.pinchin",  Edge = "PAD", Dir = "pinchin",  EdgeName = "全板", DirName = "五指向内捏合", Group = "pad" },
-            new BindingDef { Key = "PAD.pinchout", Edge = "PAD", Dir = "pinchout", EdgeName = "全板", DirName = "五指向外捏合", Group = "pad" },
+            new BindingDef { Key = "PAD.drag3",     Edge = "PAD", Dir = "drag3",     EdgeName = "全板", DirName = "三指拖动", Group = "pad" },
+            new BindingDef { Key = "PAD.pinchin3",  Edge = "PAD", Dir = "pinchin3",  EdgeName = "全板", DirName = "三指向内捏合", Group = "pad" },
+            new BindingDef { Key = "PAD.pinchout3", Edge = "PAD", Dir = "pinchout3", EdgeName = "全板", DirName = "三指向外捏合", Group = "pad" },
+            new BindingDef { Key = "PAD.drag",      Edge = "PAD", Dir = "drag",      EdgeName = "全板", DirName = "五指拖动", Group = "pad" },
+            new BindingDef { Key = "PAD.pinchin",   Edge = "PAD", Dir = "pinchin",   EdgeName = "全板", DirName = "五指向内捏合", Group = "pad" },
+            new BindingDef { Key = "PAD.pinchout",  Edge = "PAD", Dir = "pinchout",  EdgeName = "全板", DirName = "五指向外捏合", Group = "pad" },
             new BindingDef { Key = "PAD.l",      Edge = "PAD", Dir = "l",      EdgeName = "双指", DirName = "画 L",   Group = "pad" },
             new BindingDef { Key = "PAD.x",      Edge = "PAD", Dir = "x",      EdgeName = "双指", DirName = "画 X",   Group = "pad" },
             new BindingDef { Key = "PAD.circle", Edge = "PAD", Dir = "circle", EdgeName = "双指", DirName = "画圈",  Group = "pad" },
         };
+
+        public static BindingDef Find(string key)
+        {
+            foreach (var d in All) if (d.Key == key) return d;
+            return null;
+        }
+
+        public static bool IsThreeFinger(string key)
+        {
+            return key == "PAD.drag3" || key == "PAD.pinchin3" || key == "PAD.pinchout3";
+        }
     }
 
     public static class Actions
@@ -83,6 +97,8 @@ namespace EdgePad
             new Preset { Id = "vol.up",     Name = "音量 +",          Value = "VolumeUp" },
             new Preset { Id = "vol.down",   Name = "音量 −",          Value = "VolumeDown" },
             new Preset { Id = "vol.mute",   Name = "静音",            Value = "VolumeMute" },
+            new Preset { Id = "bright.up",   Name = "亮度 +",          Kind = "brightness", Value = "up" },
+            new Preset { Id = "bright.down", Name = "亮度 −",          Kind = "brightness", Value = "down" },
             new Preset { Id = "media.prev", Name = "上一首",          Value = "MediaPrev" },
             new Preset { Id = "media.next", Name = "下一首",          Value = "MediaNext" },
             new Preset { Id = "media.play", Name = "播放 / 暂停",     Value = "MediaPlayPause" },
@@ -91,6 +107,7 @@ namespace EdgePad
             new Preset { Id = "nav.back",   Name = "后退",            Value = "Alt+Left" },
             new Preset { Id = "nav.fwd",    Name = "前进",            Value = "Alt+Right" },
             new Preset { Id = "windowdrag", Name = "拖动窗口",        Kind = "windowdrag", Value = "" },
+            new Preset { Id = "mousedrag",  Name = "模拟左键拖拽",     Kind = "mousedrag", Value = "" },
             new Preset { Id = "wincycle",   Name = "最大化⇄最小化",    Kind = "windowcycle", Value = "" },
             new Preset { Id = "winmaxwin",  Name = "最大化（当前窗口）", Kind = "windowmax", Value = "" },
             new Preset { Id = "scroll.up",   Name = "向上滚动",        Kind = "scroll", Value = "up" },
@@ -140,6 +157,7 @@ namespace EdgePad
         public bool FreezeCursor { get; set; } = true;
         public int Threshold { get; set; } = 90;
         public int VolumeStep { get; set; } = 25;
+        public int BrightnessStep { get; set; } = 45;
         public int ScrollStep { get; set; } = 40;
         public double DragGain { get; set; } = 1.0;
         public bool SnapEdges { get; set; } = true;
@@ -170,34 +188,44 @@ namespace EdgePad
         public static Settings CreateDefault()
         {
             var s = new Settings();
-            s.Schema = 5;
+            s.Schema = 6;
             s.Bindings["L.up"] = Actions.FromPreset("vol.up");
             s.Bindings["L.down"] = Actions.FromPreset("vol.down");
-            s.Bindings["R.up"] = Actions.FromPreset("media.prev");
-            s.Bindings["R.down"] = Actions.FromPreset("media.next");
-            s.Bindings["T.left"] = Actions.FromPreset("nav.back");
-            s.Bindings["T.right"] = Actions.FromPreset("nav.fwd");
-            s.Bindings["B.left"] = Actions.FromPreset("tab.prev");
-            s.Bindings["B.right"] = Actions.FromPreset("tab.next");
+            s.Bindings["R.up"] = Actions.FromPreset("scroll.up");
+            s.Bindings["R.down"] = Actions.FromPreset("scroll.down");
+            s.Bindings["T.left"] = Actions.FromPreset("bright.down");
+            s.Bindings["T.right"] = Actions.FromPreset("bright.up");
+            s.Bindings["B.left"] = Actions.FromPreset("nav.back");
+            s.Bindings["B.right"] = Actions.FromPreset("nav.fwd");
             s.Bindings["L.tap2"] = Actions.FromPreset("vol.mute");
             s.Bindings["R.tap2"] = Actions.None();          // 右边缘双击默认留空
-            s.Bindings["T.tap2"] = Actions.FromPreset("vol.mute");
-            s.Bindings["B.tap2"] = Actions.FromPreset("vol.mute");
+            s.Bindings["T.tap2"] = Actions.FromPreset("shot");
+            s.Bindings["B.tap2"] = Actions.FromPreset("media.play");
 
-            // 角落：左上角双击 = Esc，右上角双击 = 窗口截图、三击 = 全屏截图，下面两个角默认不绑
+            // 角落：左上角双击 = Esc，右上角双击 = 窗口截图、三击 = 全屏截图，左下角双击 = 下一首、三击 = 上一首，右下角默认不绑
             s.Bindings["TL.tap2"] = Actions.FromPreset("esc");
+            s.Bindings["TL.tap3"] = Actions.None();
             s.Bindings["TR.tap2"] = Actions.FromPreset("shot.win");
             s.Bindings["TR.tap3"] = Actions.FromPreset("shot.full");
-            s.Bindings["BL.tap2"] = Actions.None();
-            s.Bindings["BL.tap3"] = Actions.None();
+            s.Bindings["BL.tap2"] = Actions.FromPreset("media.next");
+            s.Bindings["BL.tap3"] = Actions.FromPreset("media.prev");
             s.Bindings["BR.tap2"] = Actions.None();
             s.Bindings["BR.tap3"] = Actions.None();
+
+            // 三指与五指保留原始默认配置
+            s.Bindings["PAD.drag3"] = Actions.None();                    // 三指拖动默认留空（开启前需关闭系统三指手势）
+            s.Bindings["PAD.pinchin3"] = Actions.None();                 // 三指向内捏合默认留空
+            s.Bindings["PAD.pinchout3"] = Actions.None();                // 三指向外捏合默认留空
             s.Bindings["PAD.drag"] = Actions.FromPreset("windowdrag");
             s.Bindings["PAD.pinchin"] = Actions.FromPreset("wincycle");
             s.Bindings["PAD.pinchout"] = Actions.FromPreset("winmaxwin");
-            s.Bindings["PAD.l"] = Actions.FromPreset("sys.lock");        // 双指画 L = 锁屏
-            s.Bindings["PAD.x"] = Actions.FromPreset("sys.closewin");    // 双指画 X = 关闭当前窗口
-            s.Bindings["PAD.circle"] = Actions.None();                   // 画圈先留空
+
+            // 双指轨迹：画 L = 锁屏（启用），画 X = 关闭当前窗口（默认停用防误触），画圈 = 未设置（默认停用）
+            s.Bindings["PAD.l"] = Actions.FromPreset("sys.lock");
+            var px = Actions.FromPreset("sys.closewin"); px.Enabled = false;
+            s.Bindings["PAD.x"] = px;
+            var pc = Actions.None(); pc.Enabled = false;
+            s.Bindings["PAD.circle"] = pc;
             return s;
         }
 
@@ -282,6 +310,23 @@ namespace EdgePad
                     && "Win+L".Equals(pl.Value, StringComparison.OrdinalIgnoreCase))
                     s.Set("PAD.l", Actions.FromPreset("sys.lock"));
                 s.Schema = 5;
+            }
+
+            // 迁移 5：上边缘左右滑动默认改为调节屏幕亮度（v6），仅迁移仍为旧默认值（后退/前进）的配置
+            if (s.Schema < 6)
+            {
+                var tl = s.Get("T.left");
+                var tr = s.Get("T.right");
+                if (tl != null && tl.Kind == "keys" && "Alt+Left".Equals(tl.Value, StringComparison.OrdinalIgnoreCase)
+                    && tr != null && tr.Kind == "keys" && "Alt+Right".Equals(tr.Value, StringComparison.OrdinalIgnoreCase))
+                {
+                    bool tlOn = tl.Enabled, trOn = tr.Enabled;
+                    var bd = Actions.FromPreset("bright.down"); bd.Enabled = tlOn;
+                    var bu = Actions.FromPreset("bright.up"); bu.Enabled = trOn;
+                    s.Set("T.left", bd);
+                    s.Set("T.right", bu);
+                }
+                s.Schema = 6;
             }
 
             // 迁移：新版本新增的绑定键从此补上，用户已改过的键保持不变

@@ -51,22 +51,30 @@ namespace EdgePad
                 Feed(e, 0, 0, 0);
             }), new[] { "L.down", "L.down", "L.down" });
 
-            // E 右边缘下滑 → 只触发一次（锁存）
-            Check(sb, "右边缘下滑只触发一次", Play(e =>
+            // E 离散动作（底边缘左滑=后退）只触发一次（锁存）
+            Check(sb, "底边缘左滑只触发一次", Play(e =>
             {
-                Feed(e, 1, 1760, 400);
-                Feed(e, 1, 1760, 520);
-                Feed(e, 1, 1760, 700);
+                Feed(e, 1, 900, 1260);
+                Feed(e, 1, 780, 1258);
+                Feed(e, 1, 600, 1258);
                 Feed(e, 0, 0, 0);
-            }), new[] { "R.down" });
+            }), new[] { "B.left" });
 
-            // F 顶边缘左滑
-            Check(sb, "顶边缘左滑", Play(e =>
+            // F 顶边缘左滑（默认绑定亮度 −，连续动作：135 / 45 = 3 档）
+            Check(sb, "顶边缘左滑=亮度- 3 档", Play(e =>
             {
                 Feed(e, 1, 900, 20);
-                Feed(e, 1, 780, 22);
+                Feed(e, 1, 765, 22);
                 Feed(e, 0, 0, 0);
-            }), new[] { "T.left" });
+            }), new[] { "T.left", "T.left", "T.left" });
+
+            // F2 顶边缘右滑（默认绑定亮度 +，连续动作：90 / 45 = 2 档）
+            Check(sb, "顶边缘右滑=亮度+ 2 档", Play(e =>
+            {
+                Feed(e, 1, 900, 20);
+                Feed(e, 1, 990, 22);
+                Feed(e, 0, 0, 0);
+            }), new[] { "T.right", "T.right" });
 
             // G 底边缘右滑
             Check(sb, "底边缘右滑", Play(e =>
@@ -172,11 +180,11 @@ namespace EdgePad
             long tr = 1000;
             Check(sb, "拖动不参与双击判定", Play(e =>
             {
-                Hold(e, 1760, 400, 4, ref tr, 10);
-                for (int i = 1; i <= 6; i++) { tr += 10; Feed(e, 1, 1760, 400 + i * 10); }
+                Hold(e, 900, 1260, 4, ref tr, 10);
+                for (int i = 1; i <= 6; i++) { tr += 10; Feed(e, 1, 900 - i * 10, 1260); }
                 Lift(e, ref tr, 10);
                 tr += 100;
-                Hold(e, 1760, 400, 6, ref tr, 10);
+                Hold(e, 900, 1260, 6, ref tr, 10);
                 Lift(e, ref tr, 10);
             }, null, () => tr), new string[0]);
 
@@ -443,20 +451,20 @@ namespace EdgePad
                 return fires == 4;
             }, "实际 " + 0);
 
-            // AP 关闭防误触后，右下角也能起手
+            // AP 关闭防误触后，右下角也能起手（右边缘默认向上滚动：100 / 40 = 2 档）
             Check(sb, "关闭防误触后右下角可起手", Play(e =>
             {
                 e.S.PalmGuard = false;
                 FeedList(e, 1, 1700, 1150);
                 FeedList(e, 1, 1700, 1050);
                 FeedList(e, 0, 0, 0);
-            }, null, null), new[] { "R.up" });
+            }, null, null), new[] { "R.up", "R.up" });
 
-            // Z 未达阈值不触发
+            // Z 未达阈值不触发（离散动作：底边缘左滑位移 60 < 90）
             Check(sb, "位移不足阈值不触发", Play(e =>
             {
-                Feed(e, 1, 1760, 400);
-                Feed(e, 1, 1760, 460);
+                Feed(e, 1, 900, 1260);
+                Feed(e, 1, 840, 1260);
                 Feed(e, 0, 0, 0);
             }), new string[0]);
 
@@ -542,12 +550,10 @@ namespace EdgePad
                 Feed(e, 0, 0, 0);
             }), new[] { "L.up", "L.up", "L.up", "L.up" });
 
-            // BR 默认不绑的下角：双击什么都不做（右下角在防误触区里，这里关掉防误触单独验证绑定）
-            Check(sb, "左下角/右下角默认不绑定", Play(e =>
+            // BR 默认不绑的右下角：双击什么都不做（右下角在防误触区里，这里关掉防误触单独验证绑定）
+            Check(sb, "右下角默认不绑定", Play(e =>
             {
                 e.S.PalmGuard = false;
-                Feed(e, 1, 50, 1200); Feed(e, 0, 0, 0);
-                Feed(e, 1, 50, 1200); Feed(e, 0, 0, 0);
                 Feed(e, 1, 1750, 1200); Feed(e, 0, 0, 0);
                 Feed(e, 1, 1750, 1200); Feed(e, 0, 0, 0);
             }, null), new string[0]);
@@ -594,14 +600,14 @@ namespace EdgePad
                 Feed(e, 0, 0, 0);
             }), new[] { "PAD.l" });
 
-            // BW 双指画 X（一笔画沙漏）→ PAD.x
+            // BW 双指画 X（一笔画沙漏）→ PAD.x（默认停用，启用后触发）
             Check(sb, "双指画 X 触发", Play(e =>
             {
                 TwoPath(e, 450, 300, 1250, 950);
                 TwoPath(e, 1250, 950, 1250, 300);
                 TwoPath(e, 1250, 300, 450, 950);
                 Feed(e, 0, 0, 0);
-            }), new[] { "PAD.x" });
+            }, s => s.Bindings["PAD.x"].Enabled = true), new[] { "PAD.x" });
 
             // BX 双指画圈 → PAD.circle（默认留空，这里临时绑一个动作来验证判定）
             Check(sb, "双指画圈触发", Play(e =>
@@ -701,6 +707,203 @@ namespace EdgePad
                 }, "3 秒内 " + blAt3s + " 次，之后又触发 " + (blFires - blAt3s) + " 次");
             }
 
+            // CB 亮度动作识别与默认绑定
+            CheckBool(sb, "默认上边缘绑定亮度调节",
+                () => Engine.IsBrightness(Settings.CreateDefault().Get("T.left"))
+                   && Settings.CreateDefault().Get("T.left").Value == "down"
+                   && Engine.IsBrightness(Settings.CreateDefault().Get("T.right"))
+                   && Settings.CreateDefault().Get("T.right").Value == "up"
+                   && !Engine.IsBrightness(Actions.FromPreset("vol.up")),
+                "默认上边缘亮度绑定不正确");
+
+            // CC 三指拖动：绑定拖动窗口后可抓取并移动窗口 + 松手吸附
+            var threeWinTarget = new FakeTarget { PendingZone = SnapZone.Right };
+            CheckBool(sb, "三指拖动窗口并吸附", () =>
+            {
+                long t3 = 1000;
+                Play(e =>
+                {
+                    e.Target = threeWinTarget;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("windowdrag"));
+                    Feed(e, 3, 900, 600); t3 += 80;
+                    Feed(e, 3, 900, 600); t3 += 10;
+                    Feed(e, 3, 1080, 600); t3 += 10;
+                    Feed(e, 0, 0, 0);
+                }, null, () => t3);
+                return threeWinTarget.Captures == 1 && threeWinTarget.LastX == 200 && threeWinTarget.LastY == 100
+                    && threeWinTarget.SnapApplies == 1 && threeWinTarget.AppliedZone == SnapZone.Right;
+            }, "抓取=" + threeWinTarget.Captures + " 位置=(" + threeWinTarget.LastX + "," + threeWinTarget.LastY + ") 吸附=" + threeWinTarget.SnapApplies);
+
+            // CD 三指拖动：绑定模拟左键拖拽（按下 → 移动 → 抬起）
+            var threeMouseTarget = new FakeTarget();
+            CheckBool(sb, "三指模拟左键拖拽", () =>
+            {
+                long t3m = 1000;
+                Play(e =>
+                {
+                    e.Target = threeMouseTarget;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("mousedrag"));
+                    Feed(e, 3, 900, 600); t3m += 80;
+                    Feed(e, 3, 900, 600); t3m += 10;
+                    Feed(e, 3, 1080, 727.5); t3m += 10;
+                    Feed(e, 0, 0, 0);
+                }, null, () => t3m);
+                return threeMouseTarget.MouseDowns == 1 && threeMouseTarget.MouseUps == 1
+                    && threeMouseTarget.MouseMoves == 1 && threeMouseTarget.LastMouseX == 400 && threeMouseTarget.LastMouseY == 400;
+            }, "down=" + threeMouseTarget.MouseDowns + " up=" + threeMouseTarget.MouseUps
+               + " moves=" + threeMouseTarget.MouseMoves + " pos=(" + threeMouseTarget.LastMouseX + "," + threeMouseTarget.LastMouseY + ")");
+
+            // CE 三指拖动：绑定普通快捷键动作，拖过阈值触发一次
+            {
+                long t3k = 1000;
+                var fired3 = Play(e =>
+                {
+                    e.S.Set("PAD.drag3", Actions.FromPreset("taskview"));
+                    Feed(e, 3, 900, 600); t3k += 80;
+                    Feed(e, 3, 900, 600); t3k += 10;
+                    Feed(e, 3, 1100, 600); t3k += 10;
+                    Feed(e, 3, 1300, 600); t3k += 10;
+                    Feed(e, 0, 0, 0);
+                }, null, () => t3k);
+                Check(sb, "三指拖动绑定快捷键只触发一次", fired3, new[] { "PAD.drag3" });
+            }
+
+            // CF 三指向内捏合（默认未绑定，绑定后触发）
+            var pinchIn3 = new FakeTarget();
+            CheckBool(sb, "三指向内捏合", () =>
+            {
+                Play(e =>
+                {
+                    e.Target = pinchIn3;
+                    e.S.Set("PAD.pinchin3", Actions.FromPreset("wincycle"));
+                    FeedSpread3(e, 900, 600, 180);
+                    FeedSpread3(e, 900, 600, 110);   // 间距比 0.61
+                    Feed(e, 0, 0, 0);
+                }, null, null, false);
+                return pinchIn3.CycleCalls == 1 && pinchIn3.MaxCalls == 0 && pinchIn3.Moves == 0;
+            }, "切换=" + pinchIn3.CycleCalls + " 最大化=" + pinchIn3.MaxCalls + " 移动=" + pinchIn3.Moves);
+
+            // CG 三指向外捏合（默认未绑定，绑定后触发）
+            var pinchOut3 = new FakeTarget();
+            CheckBool(sb, "三指向外捏合", () =>
+            {
+                Play(e =>
+                {
+                    e.Target = pinchOut3;
+                    e.S.Set("PAD.pinchout3", Actions.FromPreset("winmaxwin"));
+                    FeedSpread3(e, 900, 600, 140);
+                    FeedSpread3(e, 900, 600, 240);   // 间距比 1.71
+                    Feed(e, 0, 0, 0);
+                }, null, null, false);
+                return pinchOut3.MaxCalls == 1 && pinchOut3.CycleCalls == 0 && pinchOut3.Moves == 0;
+            }, "切换=" + pinchOut3.CycleCalls + " 最大化=" + pinchOut3.MaxCalls + " 移动=" + pinchOut3.Moves);
+
+            // CH 三指平移不误判为捏合
+            var stillDrag3 = new FakeTarget();
+            CheckBool(sb, "三指平移不误判为捏合", () =>
+            {
+                long t3s = 1000;
+                Play(e =>
+                {
+                    e.Target = stillDrag3;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("windowdrag"));
+                    e.S.Set("PAD.pinchin3", Actions.FromPreset("wincycle"));
+                    e.S.Set("PAD.pinchout3", Actions.FromPreset("winmaxwin"));
+                    FeedSpread3(e, 900, 600, 160); t3s += 80;
+                    FeedSpread3(e, 900, 600, 162); t3s += 10;
+                    FeedSpread3(e, 1080, 600, 162);
+                    Feed(e, 0, 0, 0);
+                }, null, () => t3s);
+                return stillDrag3.Moves > 0 && stillDrag3.CycleCalls == 0 && stillDrag3.MaxCalls == 0;
+            }, "移动=" + stillDrag3.Moves + " 切换=" + stillDrag3.CycleCalls + " 最大化=" + stillDrag3.MaxCalls);
+
+            // CI 三指识别标示与默认留空
+            CheckBool(sb, "三指手势默认留空且带冲突标记",
+                () => BindingDefs.IsThreeFinger("PAD.drag3")
+                   && BindingDefs.IsThreeFinger("PAD.pinchin3")
+                   && BindingDefs.IsThreeFinger("PAD.pinchout3")
+                   && !BindingDefs.IsThreeFinger("PAD.drag")
+                   && !BindingDefs.IsThreeFinger("T.left")
+                   && Settings.CreateDefault().Get("PAD.drag3").Kind == "none"
+                   && Settings.CreateDefault().Get("PAD.pinchin3").Kind == "none"
+                   && Settings.CreateDefault().Get("PAD.pinchout3").Kind == "none",
+                "三指默认或 IsThreeFinger 判定不正确");
+
+            // CJ 三指拖动折返且中途手指大幅收拢，不能误触发三指捏合
+            var drag3Back = new FakeTarget();
+            CheckBool(sb, "三指拖动折返且手指收拢不误触发捏合", () =>
+            {
+                long t3b = 1000;
+                Play(e =>
+                {
+                    e.Target = drag3Back;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("windowdrag"));
+                    e.S.Set("PAD.pinchin3", Actions.FromPreset("wincycle"));
+                    e.S.Set("PAD.pinchout3", Actions.FromPreset("winmaxwin"));
+                    FeedSpread3(e, 900, 600, 160); t3b += 80;
+                    FeedSpread3(e, 900, 600, 160); t3b += 10;
+                    FeedSpread3(e, 1120, 600, 160); t3b += 10;  // 拖出去
+                    FeedSpread3(e, 910, 600, 95);   t3b += 10;  // 拖回起点附近且指距骤减 40%
+                    Feed(e, 0, 0, 0);
+                }, null, () => t3b, false);
+                return drag3Back.Moves >= 2 && drag3Back.CycleCalls == 0 && drag3Back.MaxCalls == 0;
+            }, "移动=" + drag3Back.Moves + " 切换=" + drag3Back.CycleCalls + " 最大化=" + drag3Back.MaxCalls);
+
+            // CK 五指拖动折返且中途手指大幅张开，不能误触发五指捏合
+            var drag5Back = new FakeTarget();
+            CheckBool(sb, "五指拖动折返且手指张开不误触发捏合", () =>
+            {
+                long t5b = 1000;
+                Play(e =>
+                {
+                    e.Target = drag5Back;
+                    FeedSpread(e, 900, 600, 150); t5b += 160;
+                    FeedSpread(e, 900, 600, 150); t5b += 10;
+                    FeedSpread(e, 1120, 600, 150); t5b += 10;   // 拖出去
+                    FeedSpread(e, 910, 600, 240);  t5b += 10;   // 拖回起点附近且指距骤增 60%
+                    Feed(e, 0, 0, 0);
+                }, null, () => t5b, false);
+                return drag5Back.Moves >= 2 && drag5Back.CycleCalls == 0 && drag5Back.MaxCalls == 0;
+            }, "移动=" + drag5Back.Moves + " 切换=" + drag5Back.CycleCalls + " 最大化=" + drag5Back.MaxCalls);
+
+            // CL 起手快速拖动带轻微手指变形（平移主导形变），不能误触发捏合
+            var fastDrag3 = new FakeTarget();
+            CheckBool(sb, "拖动起手平移主导时不误触发捏合", () =>
+            {
+                long tfd = 1000;
+                Play(e =>
+                {
+                    e.Target = fastDrag3;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("windowdrag"));
+                    e.S.Set("PAD.pinchin3", Actions.FromPreset("wincycle"));
+                    e.S.Set("PAD.pinchout3", Actions.FromPreset("winmaxwin"));
+                    FeedSpread3(e, 900, 600, 120); tfd += 30;
+                    FeedSpread3(e, 975, 600, 148); tfd += 50;   // 平移 0.042 同时轻微张开
+                    FeedSpread3(e, 1080, 600, 155); tfd += 10;  // 落稳起拖
+                    FeedSpread3(e, 1180, 600, 155); tfd += 10;  // 持续跟手移动
+                    Feed(e, 0, 0, 0);
+                }, null, () => tfd, false);
+                return fastDrag3.Moves >= 1 && fastDrag3.CycleCalls == 0 && fastDrag3.MaxCalls == 0;
+            }, "移动=" + fastDrag3.Moves + " 切换=" + fastDrag3.CycleCalls + " 最大化=" + fastDrag3.MaxCalls);
+
+            // CM 停用五指捏合后，五指收缩不能打断五指拖动
+            var drag5NoPinch = new FakeTarget();
+            CheckBool(sb, "停用五指捏合时不打断五指拖动", () =>
+            {
+                long tnp = 1000;
+                Play(e =>
+                {
+                    e.Target = drag5NoPinch;
+                    e.S.Bindings["PAD.pinchin"].Enabled = false;
+                    e.S.Bindings["PAD.pinchout"].Enabled = false;
+                    FeedSpread(e, 900, 600, 180); tnp += 160;
+                    FeedSpread(e, 900, 600, 100); tnp += 10;   // 大幅收缩但捏合已停用
+                    FeedSpread(e, 1080, 600, 100); tnp += 10;
+                    Feed(e, 0, 0, 0);
+                }, null, () => tnp, false);
+                return drag5NoPinch.Moves >= 1 && drag5NoPinch.CycleCalls == 0 && drag5NoPinch.MaxCalls == 0;
+            }, "移动=" + drag5NoPinch.Moves + " 切换=" + drag5NoPinch.CycleCalls);
+
             sb.AppendLine();
             sb.AppendLine("结果：通过 " + _pass + " 项，失败 " + _fail + " 项");
 
@@ -739,10 +942,17 @@ namespace EdgePad
 
             public int CycleCalls, MaxCalls;
             public IntPtr Current = new IntPtr(456);
+            public int CursorX0 = 300, CursorY0 = 300;
+            public int MouseDowns, MouseUps, MouseMoves;
+            public int LastMouseX = -1, LastMouseY = -1;
 
             public bool TryCurrent(out IntPtr hwnd) { hwnd = Current; return true; }
             public bool CycleWindow(IntPtr hwnd) { CycleCalls++; return true; }
             public bool MaximizeWindow(IntPtr hwnd) { MaxCalls++; return true; }
+            public bool TryGetCursor(out int x, out int y) { x = CursorX0; y = CursorY0; return true; }
+            public void MouseDown() { MouseDowns++; }
+            public void MouseMoveTo(int x, int y) { MouseMoves++; LastMouseX = x; LastMouseY = y; }
+            public void MouseUp() { MouseUps++; }
 
             public SnapZone EvaluateSnap(IntPtr hwnd) { return PendingZone; }
 
@@ -804,6 +1014,17 @@ namespace EdgePad
                 double y = cy + Math.Sin(a) * r * 0.75;
                 FeedContacts(e, 0, x - 60, y, 1, x + 60, y);
             }
+        }
+
+        private static void FeedSpread3(Engine e, double cx, double cy, double radius)
+        {
+            var list = new List<Contact>();
+            for (int i = 0; i < 3; i++)
+            {
+                double a = i * 2 * Math.PI / 3;
+                list.Add(new Contact { Id = i, X = cx + Math.Cos(a) * radius, Y = cy + Math.Sin(a) * radius });
+            }
+            e.OnSample(list, 3, MAX_X, MAX_Y);
         }
 
         private static void FeedSpread(Engine e, double cx, double cy, double radius)

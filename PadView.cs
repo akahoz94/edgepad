@@ -27,19 +27,38 @@ namespace EdgePad
         private int _maxX = 1800, _maxY = 1275;
         private Rect _pad;
         private int _drag = -1;
+        private int _hover = -1;
 
-        private static readonly Brush PadFill = NewBrush(0xFF, 0x16, 0x16, 0x1B);
-        private static readonly Brush PadStroke = NewBrush(0xFF, 0x2C, 0x2C, 0x3A);
-        private static readonly Brush GridPen = NewBrush(0x22, 0xFF, 0xFF, 0xFF);
-        private static readonly Brush BandFill = NewBrush(0x1F, 0x7C, 0x5C, 0xFF);
-        private static readonly Brush BandEdge = NewBrush(0xFF, 0x7C, 0x5C, 0xFF);
-        private static readonly Brush DotBrush = NewBrush(0xFF, 0x4A, 0xDE, 0x80);
-        private static readonly Brush TrailBrush = NewBrush(0x66, 0x4A, 0xDE, 0x80);
-        private static readonly Brush LabelBrush = NewBrush(0xFF, 0x9A, 0x9A, 0xA6);
-        private static readonly Brush CornerEdge = NewBrush(0x8C, 0x5C, 0xD8, 0xFF);
-        private static readonly Brush PalmFill = NewBrush(0x1C, 0xFF, 0xA0, 0x40);
-        private static readonly Brush PalmEdge = NewBrush(0xAA, 0xFF, 0xA0, 0x40);
-        private static readonly Brush ActEdge = NewBrush(0xFF, 0xF0, 0x9A, 0x3C);
+        private static readonly Brush PadStroke = NewBrush(0xFF, 0x2F, 0x33, 0x4A);
+        private static readonly Brush GridBrush = NewBrush(0x13, 0xFF, 0xFF, 0xFF);
+        private static readonly Brush BandFill = NewBrush(0x1E, 0x8B, 0x6E, 0xFF);
+        private static readonly Brush BandEdge = NewBrush(0xCC, 0x8B, 0x6E, 0xFF);
+        private static readonly Brush BandEdgeHot = NewBrush(0xFF, 0xC4, 0xB5, 0xFD);
+        private static readonly Brush DotHalo = NewBrush(0x38, 0x34, 0xD3, 0x99);
+        private static readonly Brush DotBrush = NewBrush(0xFF, 0x34, 0xD3, 0x99);
+        private static readonly Brush DotCore = NewBrush(0xFF, 0xD1, 0xFA, 0xE5);
+        private static readonly Brush LabelBrush = NewBrush(0x90, 0xA3, 0xA8, 0xBD);
+        private static readonly Brush CornerFill = NewBrush(0x14, 0x38, 0xBD, 0xF8);
+        private static readonly Brush CornerEdge = NewBrush(0x95, 0x38, 0xBD, 0xF8);
+        private static readonly Brush PalmFill = NewBrush(0x1E, 0xF5, 0x9E, 0x0B);
+        private static readonly Brush PalmEdge = NewBrush(0xBB, 0xF5, 0x9E, 0x0B);
+        private static readonly Brush PalmEdgeHot = NewBrush(0xFF, 0xFC, 0xD3, 0x4D);
+        private static readonly Brush PalmLabel = NewBrush(0xD8, 0xFB, 0xBF, 0x24);
+        private static readonly Brush BadgeBg = NewBrush(0xEE, 0x1A, 0x1D, 0x2C);
+        private static readonly Brush BadgeBorder = NewBrush(0xCC, 0x8B, 0x6E, 0xFF);
+        private static readonly Brush BadgeText = NewBrush(0xFF, 0xEF, 0xF1, 0xF7);
+
+        private static readonly LinearGradientBrush PadFill = CreatePadFill();
+
+        private static LinearGradientBrush CreatePadFill()
+        {
+            var g = new LinearGradientBrush(
+                Color.FromRgb(0x16, 0x18, 0x23),
+                Color.FromRgb(0x10, 0x12, 0x1A),
+                new Point(0, 0), new Point(1, 1));
+            g.Freeze();
+            return g;
+        }
 
         private static Brush NewBrush(byte a, byte r, byte g, byte b)
         {
@@ -120,13 +139,18 @@ namespace EdgePad
             double w = ActualWidth, h = ActualHeight;
             if (w < 60 || h < 40) return;
 
-            double pw = w - 8, ph = pw / PadAspect;
-            if (ph > h - 8) { ph = h - 8; pw = ph * PadAspect; }
+            double padMargin = 8;
+            double pw = w - padMargin * 2, ph = pw / PadAspect;
+            if (ph > h - padMargin * 2) { ph = h - padMargin * 2; pw = ph * PadAspect; }
             _pad = new Rect((w - pw) / 2, (h - ph) / 2, pw, ph);
 
-            dc.DrawRoundedRectangle(PadFill, new Pen(PadStroke, 1), _pad, 10, 10);
+            // 裁剪到圆角触控板内部，让边缘带、网格与四角贴合圆角不溢出
+            var clip = new RectangleGeometry(_pad, 13, 13);
+            dc.DrawRoundedRectangle(PadFill, null, _pad, 13, 13);
 
-            var gridPen = new Pen(GridPen, 1);
+            dc.PushClip(clip);
+
+            var gridPen = new Pen(GridBrush, 1);
             for (int i = 1; i < 10; i++)
             {
                 double x = _pad.X + _pad.Width * i / 10.0;
@@ -144,22 +168,30 @@ namespace EdgePad
             dc.DrawRectangle(BandFill, null, new Rect(_pad.Left, _pad.Top, _pad.Width, bt));
             dc.DrawRectangle(BandFill, null, new Rect(_pad.Left, _pad.Bottom - bb, _pad.Width, bb));
 
-            var bandPen = new Pen(BandEdge, 1.4);
-            dc.DrawLine(bandPen, new Point(_pad.Left + bl, _pad.Top), new Point(_pad.Left + bl, _pad.Bottom));
-            dc.DrawLine(bandPen, new Point(_pad.Right - br, _pad.Top), new Point(_pad.Right - br, _pad.Bottom));
-            dc.DrawLine(bandPen, new Point(_pad.Left, _pad.Top + bt), new Point(_pad.Right, _pad.Top + bt));
-            dc.DrawLine(bandPen, new Point(_pad.Left, _pad.Bottom - bb), new Point(_pad.Right, _pad.Bottom - bb));
+            int hot = _drag >= 0 ? _drag : _hover;
 
-            // 四个角落：独立触发区（双击 / 三击），画个虚框标出来
+            DrawBandLine(dc, new Point(_pad.Left + bl, _pad.Top), new Point(_pad.Left + bl, _pad.Bottom), hot == 0);
+            DrawBandLine(dc, new Point(_pad.Right - br, _pad.Top), new Point(_pad.Right - br, _pad.Bottom), hot == 2);
+            DrawBandLine(dc, new Point(_pad.Left, _pad.Top + bt), new Point(_pad.Right, _pad.Top + bt), hot == 1);
+            DrawBandLine(dc, new Point(_pad.Left, _pad.Bottom - bb), new Point(_pad.Right, _pad.Bottom - bb), hot == 3);
+
+            // 四个角落：独立触发区（双击 / 三击）
             if (bl > 0 && bt > 0 && br > 0 && bb > 0)
             {
-                var cornerPen = new Pen(CornerEdge, 1.2);
-                cornerPen.DashStyle = new DashStyle(new double[] { 5, 4 }, 0);
-                double cw = bl, ch = bt;
-                dc.DrawRectangle(null, cornerPen, new Rect(_pad.Left, _pad.Top, cw, ch));
-                dc.DrawRectangle(null, cornerPen, new Rect(_pad.Right - br, _pad.Top, br, ch));
-                dc.DrawRectangle(null, cornerPen, new Rect(_pad.Left, _pad.Bottom - bb, cw, bb));
-                dc.DrawRectangle(null, cornerPen, new Rect(_pad.Right - br, _pad.Bottom - bb, br, bb));
+                var cornerPen = new Pen(CornerEdge, 1.15) { DashStyle = new DashStyle(new double[] { 4, 3.5 }, 0) };
+                dc.DrawRectangle(CornerFill, cornerPen, new Rect(_pad.Left, _pad.Top, bl, bt));
+                dc.DrawRectangle(CornerFill, cornerPen, new Rect(_pad.Right - br, _pad.Top, br, bt));
+                dc.DrawRectangle(CornerFill, cornerPen, new Rect(_pad.Left, _pad.Bottom - bb, bl, bb));
+                dc.DrawRectangle(CornerFill, cornerPen, new Rect(_pad.Right - br, _pad.Bottom - bb, br, bb));
+            }
+
+            // 边缘区简洁标注（大窗时显示，悬浮小窗面积小自动省略）
+            if (_pad.Width >= 320 && _pad.Height >= 200)
+            {
+                DrawCenteredLabel(dc, "顶边缘", new Point(_pad.X + _pad.Width * 0.5, _pad.Top + bt * 0.5), 10.5, LabelBrush);
+                DrawCenteredLabel(dc, "底边缘", new Point(_pad.X + _pad.Width * 0.5, _pad.Bottom - bb * 0.5), 10.5, LabelBrush);
+                if (bl >= 28) DrawCenteredLabel(dc, "左", new Point(_pad.Left + bl * 0.5, _pad.Y + _pad.Height * 0.5), 10.5, LabelBrush);
+                if (br >= 28) DrawCenteredLabel(dc, "右", new Point(_pad.Right - br * 0.5, _pad.Y + _pad.Height * 0.45), 10.5, LabelBrush);
             }
 
             // 右下角常驻防误触区
@@ -167,44 +199,96 @@ namespace EdgePad
             {
                 var pz = new Rect(_pad.X + _pad.Width * PalmX0, _pad.Y + _pad.Height * PalmY0,
                                   _pad.Width * (1 - PalmX0), _pad.Height * (1 - PalmY0));
-                var palmPen = new Pen(PalmEdge, 1.4);
-                palmPen.DashStyle = new DashStyle(new double[] { 4, 3 }, 0);
+                bool palmHot = hot == 4 || hot == 5;
+                var palmPen = new Pen(palmHot ? PalmEdgeHot : PalmEdge, palmHot ? 2.0 : 1.35)
+                {
+                    DashStyle = new DashStyle(new double[] { 4, 3 }, 0)
+                };
                 dc.DrawRectangle(PalmFill, palmPen, pz);
-                DrawLabel(dc, "常驻防误触", new Point(pz.X + 5, pz.Y + 4));
+                if (pz.Width >= 56 && pz.Height >= 24)
+                    DrawLabel(dc, "常驻防误触", new Point(pz.X + 7, pz.Y + 5), 10.5, PalmLabel);
             }
 
-            // 轨迹
+            // 渐变淡出轨迹
             if (ShowTrails)
             {
-                var trailPen = new Pen(TrailBrush, 2);
                 foreach (var kv in _trail)
                 {
                     var pts = kv.Value;
-                    for (int i = 1; i < pts.Count; i++)
-                        dc.DrawLine(trailPen, pts[i - 1].P, pts[i].P);
+                    int cnt = pts.Count;
+                    for (int i = 1; i < cnt; i++)
+                    {
+                        double t = (double)i / cnt;
+                        byte a = (byte)(20 + t * 170);
+                        var segBrush = new SolidColorBrush(Color.FromArgb(a, 0x34, 0xD3, 0x99));
+                        var segPen = new Pen(segBrush, 1.4 + t * 1.4) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                        dc.DrawLine(segPen, pts[i - 1].P, pts[i].P);
+                    }
                 }
             }
 
-            // 触点
+            // 触点（外圈柔光 + 翡翠绿实心 + 亮芯）
             foreach (var c in _contacts)
             {
                 double x = _pad.X + Math.Min(1.0, Math.Max(0.0, c.X / _maxX)) * _pad.Width;
                 double y = _pad.Y + Math.Min(1.0, Math.Max(0.0, c.Y / _maxY)) * _pad.Height;
-                dc.DrawEllipse(DotBrush, null, new Point(x, y), 7, 7);
+                var pt = new Point(x, y);
+                dc.DrawEllipse(DotHalo, null, pt, 13, 13);
+                dc.DrawEllipse(DotBrush, null, pt, 6.5, 6.5);
+                dc.DrawEllipse(DotCore, null, pt, 2.2, 2.2);
             }
+
+            // 悬停或拖动边界线时，弹出宽度百分比小气泡
+            if (hot >= 0 && hot <= 3)
+            {
+                double val = hot == 0 ? BandL : hot == 1 ? BandT : hot == 2 ? BandR : BandB;
+                Point anchor = hot == 0 ? new Point(_pad.Left + bl + 26, _pad.Y + _pad.Height * 0.5)
+                             : hot == 2 ? new Point(_pad.Right - br - 26, _pad.Y + _pad.Height * 0.5)
+                             : hot == 1 ? new Point(_pad.X + _pad.Width * 0.5, _pad.Top + bt + 18)
+                             : new Point(_pad.X + _pad.Width * 0.5, _pad.Bottom - bb - 18);
+                DrawBadge(dc, Pct(val), anchor);
+            }
+
+            dc.Pop();
+
+            // 外框描边在最顶层，干净利落
+            dc.DrawRoundedRectangle(null, new Pen(PadStroke, 1.2), _pad, 13, 13);
         }
 
-        private void DrawLabel(DrawingContext dc, string text, Point p, Brush brush = null)
+        private static void DrawBandLine(DrawingContext dc, Point a, Point b, bool hot)
+        {
+            var pen = new Pen(hot ? BandEdgeHot : BandEdge, hot ? 2.2 : 1.35);
+            dc.DrawLine(pen, a, b);
+        }
+
+        private void DrawBadge(DrawingContext dc, string text, Point center)
         {
             var ft = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-                new Typeface("Segoe UI"), 11, brush ?? LabelBrush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+                new Typeface("Segoe UI"), 11, BadgeText, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            double bw = ft.Width + 14;
+            double bh = ft.Height + 6;
+            var rect = new Rect(center.X - bw / 2, center.Y - bh / 2, bw, bh);
+            dc.DrawRoundedRectangle(BadgeBg, new Pen(BadgeBorder, 1), rect, 6, 6);
+            dc.DrawText(ft, new Point(rect.X + 7, rect.Y + 3));
+        }
+
+        private void DrawLabel(DrawingContext dc, string text, Point p, double size = 11, Brush brush = null)
+        {
+            var ft = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                new Typeface("Segoe UI"), size, brush ?? LabelBrush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
             dc.DrawText(ft, p);
+        }
+
+        private void DrawCenteredLabel(DrawingContext dc, string text, Point center, double size, Brush brush)
+        {
+            var ft = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                new Typeface("Segoe UI"), size, brush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            dc.DrawText(ft, new Point(center.X - ft.Width / 2, center.Y - ft.Height / 2));
         }
 
         private static string Pct(double v) { return (v * 100).ToString("0", CultureInfo.InvariantCulture) + "%"; }
 
-        // 0..3 活动区四条边，4..7 边缘带分界线
-        // 0=左带 1=上带 2=右带 3=下带 4=防误触区左上角横线 5=其竖线
+        // 0=左带 1=上带 2=右带 3=下带 4=防误触区上横线 5=防误触区左竖线
         private int HitLine(Point p)
         {
             if (_pad.Width < 1) return -1;
@@ -218,13 +302,13 @@ namespace EdgePad
             double pzx = _pad.X + _pad.Width * PalmX0;
             double pzy = _pad.Y + _pad.Height * PalmY0;
 
-            if (PalmOn && Math.Abs(p.X - pzx) <= tol && p.Y >= pzy - tol) return 5;
-            if (PalmOn && Math.Abs(p.Y - pzy) <= tol && p.X >= pzx - tol) return 4;
+            if (PalmOn && Math.Abs(p.X - pzx) <= tol && p.Y >= pzy - tol && p.Y <= _pad.Bottom) return 5;
+            if (PalmOn && Math.Abs(p.Y - pzy) <= tol && p.X >= pzx - tol && p.X <= _pad.Right) return 4;
 
-            if (Math.Abs(p.X - lx) <= tol) return 0;
-            if (Math.Abs(p.X - rx) <= tol) return 2;
-            if (Math.Abs(p.Y - ty) <= tol) return 1;
-            if (Math.Abs(p.Y - by) <= tol) return 3;
+            if (Math.Abs(p.X - lx) <= tol && p.Y >= _pad.Top && p.Y <= _pad.Bottom) return 0;
+            if (Math.Abs(p.X - rx) <= tol && p.Y >= _pad.Top && p.Y <= _pad.Bottom) return 2;
+            if (Math.Abs(p.Y - ty) <= tol && p.X >= _pad.Left && p.X <= _pad.Right) return 1;
+            if (Math.Abs(p.Y - by) <= tol && p.X >= _pad.Left && p.X <= _pad.Right) return 3;
             return -1;
         }
 
@@ -234,8 +318,6 @@ namespace EdgePad
             if (_drag >= 0)
             {
                 if (_pad.Width < 1) return;
-                double nx = (p.X - _pad.X) / _pad.Width;
-                double ny = (p.Y - _pad.Y) / _pad.Height;
 
                 switch (_drag)
                 {
@@ -253,9 +335,19 @@ namespace EdgePad
             }
 
             int hit = HitLine(p);
+            if (hit != _hover)
+            {
+                _hover = hit;
+                InvalidateVisual();
+            }
             Cursor = hit == 0 || hit == 2 || hit == 5 ? Cursors.SizeWE
                    : hit == 1 || hit == 3 || hit == 4 ? Cursors.SizeNS
                    : Cursors.Arrow;
+        }
+
+        protected override void OnMouseLeave(MouseEventArgs e)
+        {
+            if (_hover != -1) { _hover = -1; InvalidateVisual(); }
         }
 
         private static double ClampBand(double v) { return Math.Min(0.45, Math.Max(0.02, v)); }
@@ -263,12 +355,12 @@ namespace EdgePad
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
             _drag = HitLine(e.GetPosition(this));
-            if (_drag >= 0) CaptureMouse();
+            if (_drag >= 0) { CaptureMouse(); InvalidateVisual(); }
         }
 
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
         {
-            if (_drag >= 0) { ReleaseMouseCapture(); _drag = -1; }
+            if (_drag >= 0) { ReleaseMouseCapture(); _drag = -1; InvalidateVisual(); }
         }
     }
 }

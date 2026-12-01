@@ -37,6 +37,9 @@ namespace EdgePad
         private int _curMaxY = 1275;
         private long _lastReportMs;
         private long _lastRescanMs;
+        private long _lastBatteryPollMs;
+        private bool _batteryPolling;
+        private BatteryInfo _battery;
         private Tray _tray;
         private bool _startHidden;
         private bool _reallyExit;
@@ -59,6 +62,7 @@ namespace EdgePad
             Autostart.SyncIfEnabled();
             _engine.Notify += OnNotify;
             _engine.Trace += LogTrace;
+            Brightness.Changed += OnBrightnessChanged;
             ClickSuppressor.Log += LogTrace;
             ClickSuppressor.EnsureInstalled();   // 钩子线程提前起好（不阻塞）：装到界面线程上会让全系统鼠标跟着界面重绘卡
             LogTrace("== EdgePad 启动 ==");
@@ -128,13 +132,84 @@ namespace EdgePad
             // 无论当前有没有设备都注册：设备随时可能插上/唤醒/重新枚举
             _source.Register(helper.Handle);
 
-            TxtDev.Text = ok ? msg : "未找到精准触摸板";
+            UpdateDeviceStatus(ok, msg);
             TxtStatus.Text = ok
-                ? "就绪 —— 在触控板边缘滑动试试"
+                ? "就绪 —— 在触控板边缘滑动试试（上边缘左右滑可调屏幕亮度）"
                 : msg + "。普通鼠标、老式 Synaptics/Elan（PS/2）触控板都不支持。";
             Pad.PadAspect = (double)_source.MaxX / Math.Max(1, _source.MaxY);
             _curMaxX = _source.MaxX;
             _curMaxY = _source.MaxY;
+            if (ok) PollBatteryAsync();
+        }
+
+        private void PollBatteryAsync()
+        {
+            if (_batteryPolling || _source.DeviceCount == 0) return;
+            _batteryPolling = true;
+            _lastBatteryPollMs = Environment.TickCount64;
+            string[] paths = _source.DevicePaths;
+            Task.Run(() =>
+            {
+                BatteryInfo info = null;
+                try { TouchpadBattery.TryQuery(paths, out info); }
+                catch { info = null; }
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _batteryPolling = false;
+                    ApplyBattery(info);
+                }));
+            });
+        }
+
+        private void ApplyBattery(BatteryInfo info)
+        {
+            _battery = info;
+            if (_tray != null) _tray.SetBattery(info);
+            if (info == null)
+            {
+                BatteryPill.Visibility = Visibility.Collapsed;
+                return;
+            }
+            int pct = Math.Max(0, Math.Min(100, info.Percent));
+            BatteryFill.Width = Math.Max(1.5, 12.6 * pct / 100.0);
+            BatteryFill.Background = pct <= 15
+                ? new SolidColorBrush(Color.FromRgb(0xF8, 0x71, 0x71))
+                : pct <= 30
+                    ? new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B))
+                    : (Brush)FindResource("Ok");
+            TxtBattery.Text = (info.Charging ? "⚡ " : "") + pct + "%";
+            BatteryPill.ToolTip = "无线触摸板电量：" + pct + "%"
+                                + (info.Charging ? "（充电中）" : "")
+                                + " · 来源 " + info.Source;
+            BatteryPill.Visibility = Visibility.Visible;
+        }
+
+        private void UpdateDeviceStatus(bool connected, string detail)
+        {
+            TxtDev.Text = connected ? detail : "未找到精准触摸板";
+            if (connected)
+            {
+                DotDevice.Fill = (Brush)FindResource("Ok");
+                TxtDevPill.Text = "已连接 · " + _source.MaxX + " × " + _source.MaxY;
+                TxtDevPill.Foreground = (Brush)FindResource("Text");
+            }
+            else
+            {
+                DotDevice.Fill = (Brush)FindResource("Dim");
+                TxtDevPill.Text = "未检测到精准触摸板";
+                TxtDevPill.Foreground = (Brush)FindResource("Dim");
+            }
+        }
+
+        private void OnBrightnessChanged(int level, bool ok)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(new Action(() => OnBrightnessChanged(level, ok)));
+                return;
+            }
+            if (ok && level >= 0) Toast.ShowProgress("屏幕亮度", level);
+            else Toast.Show("亮度调节不可用", "当前显示器未开启 DDC/CI 或不支持软件调光");
         }
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled)
@@ -234,8 +309,17 @@ namespace EdgePad
                 double rms = (System.Diagnostics.Stopwatch.GetTimestamp() - r0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                 if (rms >= 4) LogTrace("设备重扫耗时 " + rms.ToString("0.0") + "ms");
                 if (_source.DeviceCount != before || _source.DeviceCount > 0)
-                    TxtDev.Text = _source.DeviceLabel + "，坐标范围 " + _source.MaxX + " × " + _source.MaxY;
+                    UpdateDeviceStatus(_source.DeviceCount > 0, _source.DeviceLabel + "，坐标范围 " + _source.MaxX + " × " + _source.MaxY);
+                if (_source.DeviceCount != before)
+                {
+                    if (_source.DeviceCount == 0) ApplyBattery(null);
+                    else PollBatteryAsync();
+                }
             }
+
+            // 每 30 秒后台刷新一次无线触摸板电量
+            if (_source.DeviceCount > 0 && nowMs - _lastBatteryPollMs >= 30000)
+                PollBatteryAsync();
 
             long now = _sw.ElapsedMilliseconds;
             bool rateTick = false;
@@ -350,6 +434,8 @@ namespace EdgePad
 
             Injector.Flush(300);
             Injector.Shutdown();
+            Brightness.Changed -= OnBrightnessChanged;
+            Brightness.Shutdown();
 
             if (_tray != null) { _tray.Dispose(); _tray = null; }
             Toast.CloseCurrent();
@@ -667,29 +753,30 @@ namespace EdgePad
             _tab = tab == "pad" ? "pad" : tab == "tap" ? "tap" : "edge";
             if (_engine.S.LastTab != _tab) { _engine.S.LastTab = _tab; _engine.S.Save(); }
 
-            var accent = (Brush)FindResource("Accent");
+            var accentLight = (Brush)FindResource("AccentLight");
             var dim = (Brush)FindResource("Dim");
-            var active = new SolidColorBrush(Color.FromRgb(0x2A, 0x23, 0x40));
+            var activeBg = new SolidColorBrush(Color.FromRgb(0x23, 0x1D, 0x40));
+            var activeBd = new SolidColorBrush(Color.FromRgb(0x4A, 0x39, 0x8F));
 
             Button[] tabs = { TabEdge, TabTap, TabPad };
             string[] ids = { "edge", "tap", "pad" };
             for (int i = 0; i < tabs.Length; i++)
             {
                 bool on = ids[i] == _tab;
-                tabs[i].Background = on ? active : Brushes.Transparent;
-                tabs[i].Foreground = on ? accent : dim;
+                tabs[i].Background = on ? activeBg : Brushes.Transparent;
+                tabs[i].BorderBrush = on ? activeBd : Brushes.Transparent;
+                tabs[i].Foreground = on ? accentLight : dim;
             }
 
             if (_tab == "edge")
-                TxtHint.Text = "紫线是四条边缘带（可拖动）：从带内起手、沿带方向滑动才触发，起手在中间不触发。\n"
-                             + "四个角落既是两块边缘的交界，也是「边缘点击」里单独的触发区。";
+                TxtHint.Text = "拖动左侧紫色边界线可调整边缘触发带宽度；手指须从带内起手并沿边滑动。\n"
+                             + "顶边缘左右滑动默认调节屏幕亮度，左边缘上下滑动默认调节音量。";
             else if (_tab == "tap")
-                TxtHint.Text = "边缘双击、角落双击/三击都在这儿；角落里起手的滑动仍走边缘手势。\n"
-                             + "同时配了双击+三击的区域，双击会等 0.5 秒三击窗口；右下角在防误触框内会被忽略。";
+                TxtHint.Text = "角落为横纵边缘交界区（随边缘带宽度自适应）；角落内滑动仍走边缘滑动。\n"
+                             + "同时绑定双击与三击时，双击会等待 0.5 秒三击窗口；右下角默认在防误触区内。";
             else
-                TxtHint.Text = "五指：停稳约 0.2 秒后平移拖动窗口，或收拢/张开做捏合（可能与系统四指手势冲突）。\n"
-                             + "双指：可以“画”形状——L（先竖后横或反过来）、X（一笔画交叉）、圈。\n"
-                             + "注意系统「双指滚动」也会同时响应，建议在系统设置里关掉（右边缘滚动已经够用）。";
+                TxtHint.Text = "三指拖动/捏合需先在系统设置中关闭系统三指手势避免冲突；五指停稳约 0.15 秒后可拖动窗口或捏合。\n"
+                             + "双指画 L / X / 圈时建议在系统设置中关闭系统双指滚动。";
 
             BuildBindings();
         }
@@ -698,103 +785,220 @@ namespace EdgePad
         {
             BindingsPanel.Children.Clear();
             var textBrush = (Brush)FindResource("Text");
+            var subBrush = (Brush)FindResource("SubText");
             var dimBrush = (Brush)FindResource("Dim");
-            var accentBrush = (Brush)FindResource("Accent");
+            var accentBrush = (Brush)FindResource("AccentLight");
 
             if (_tab == "pad")
             {
-                BindingsPanel.Children.Add(new TextBlock
+                var callout = new Border
                 {
-                    Text = "全板手势不参与边缘判定，可在触控板任意位置起手。双指轨迹判定只看两指中点的路径，与画多大无关。",
-                    Foreground = dimBrush,
-                    FontSize = 11.5,
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(2, 0, 2, 10)
-                });
-
+                    Background = new SolidColorBrush(Color.FromRgb(0x16, 0x18, 0x24)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(0x26, 0x2A, 0x3F)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(12, 9, 12, 9),
+                    Margin = new Thickness(0, 0, 0, 10)
+                };
+                var dock = new DockPanel();
                 var settingsBtn = new Button
                 {
-                    Content = "打开系统触摸板设置",
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    Padding = new Thickness(12, 5, 12, 5),
+                    Content = "系统触摸板设置",
+                    Style = (Style)FindResource("GhostButton"),
+                    Padding = new Thickness(10, 4, 10, 4),
                     FontSize = 11.5,
-                    Margin = new Thickness(2, 0, 2, 14)
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(10, 0, 0, 0)
                 };
-                settingsBtn.Click += (s, e) =>
-                {
-                    try { Process.Start(new ProcessStartInfo("ms-settings:devices-touchpad") { UseShellExecute = true }); }
-                    catch { }
-                };
-                BindingsPanel.Children.Add(settingsBtn);
-            }
+                settingsBtn.Click += (s, e) => ActionDialog.OpenTouchpadSettings();
+                DockPanel.SetDock(settingsBtn, Dock.Right);
+                dock.Children.Add(settingsBtn);
 
-            if (_tab == "tap")
-            {
-                BindingsPanel.Children.Add(new TextBlock
+                dock.Children.Add(new TextBlock
                 {
-                    Text = "角落 = 同时落在一条竖边带和一条横边带里（默认各占板面 10%×10%，随边缘带宽度变化）。",
-                    Foreground = dimBrush,
+                    Text = "全板手势可在触控板任意位置起手。启用三指手势前请先关闭系统三指手势。",
+                    Foreground = subBrush,
                     FontSize = 11.5,
+                    LineHeight = 16.5,
                     TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(2, 0, 2, 10)
+                    VerticalAlignment = VerticalAlignment.Center
                 });
+                callout.Child = dock;
+                BindingsPanel.Children.Add(callout);
             }
 
-            string group = _tab == "edge" ? "swipe" : _tab;   // tap / pad 直接用组名
+            string group = _tab == "edge" ? "swipe" : _tab;
+            string lastSection = null;
+
             foreach (var def in BindingDefs.All)
             {
                 if (def.Group != group) continue;
 
-                var spec = _engine.S.Get(def.Key);
-
-                var border = new Border
+                string section = SectionTitleFor(def);
+                if (section != lastSection)
                 {
-                    Background = new SolidColorBrush(Color.FromRgb(0x1B, 0x1B, 0x22)),
-                    CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(12, 6, 12, 6),
-                    Margin = new Thickness(0, 0, 0, 5)
-                };
+                    lastSection = section;
+                    var secHeader = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Margin = new Thickness(4, BindingsPanel.Children.Count == 0 ? 0 : 9, 0, 6)
+                    };
+                    secHeader.Children.Add(new TextBlock
+                    {
+                        Text = section,
+                        Foreground = dimBrush,
+                        FontSize = 11,
+                        FontWeight = FontWeights.SemiBold,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    if (section == "三指手势")
+                    {
+                        secHeader.Children.Add(new Border
+                        {
+                            Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x20, 0x10)),
+                            BorderBrush = new SolidColorBrush(Color.FromRgb(0x5E, 0x43, 0x18)),
+                            BorderThickness = new Thickness(1),
+                            CornerRadius = new CornerRadius(4),
+                            Padding = new Thickness(6, 1, 6, 1),
+                            Margin = new Thickness(8, 0, 0, 0),
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Child = new TextBlock
+                            {
+                                Text = "⚠ 请先关闭系统三指手势",
+                                Foreground = new SolidColorBrush(Color.FromRgb(0xFC, 0xD3, 0x4D)),
+                                FontSize = 10
+                            }
+                        });
+                    }
+                    BindingsPanel.Children.Add(secHeader);
+                }
 
-                var grid = new Grid();
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                var tb = new TextBlock { FontSize = 12, Opacity = spec.Enabled ? 1.0 : 0.42 };
-                tb.Inlines.Add(new Run(def.EdgeName + "  ") { Foreground = dimBrush });
-                tb.Inlines.Add(new Run(def.DirName) { Foreground = textBrush });
-                tb.Inlines.Add(new Run("   →   ") { Foreground = dimBrush });
-                tb.Inlines.Add(new Run(spec.Display) { Foreground = accentBrush });
-                Grid.SetColumn(tb, 0);
-                grid.Children.Add(tb);
-
-                string key = def.Key;
-                var sw = new CheckBox
-                {
-                    Style = (Style)FindResource("Switch"),
-                    IsChecked = spec.Enabled,
-                    Margin = new Thickness(0, 0, 10, 0)
-                };
-                sw.Checked += (s, e) => SetBindingEnabled(key, tb, true);
-                sw.Unchecked += (s, e) => SetBindingEnabled(key, tb, false);
-                Grid.SetColumn(sw, 1);
-                grid.Children.Add(sw);
-
-                var btn = new Button { Content = "更改", Padding = new Thickness(12, 4, 12, 4), FontSize = 12 };
-                btn.Click += (s, e) => EditBinding(key);
-                Grid.SetColumn(btn, 2);
-                grid.Children.Add(btn);
-
-                border.Child = grid;
-                BindingsPanel.Children.Add(border);
+                BindingsPanel.Children.Add(BuildBindingRow(def, textBrush, subBrush, dimBrush, accentBrush));
             }
         }
 
-        private void SetBindingEnabled(string key, TextBlock tb, bool on)
+        private static string SectionTitleFor(BindingDef def)
         {
+            if (def.Group == "swipe") return "四条边缘滑动";
+            if (def.Group == "tap")
+                return (def.Edge.Length == 2) ? "四个角落连击" : "四条边缘双击";
+            if (BindingDefs.IsThreeFinger(def.Key)) return "三指手势";
+            if (def.Edge == "PAD" && (def.Dir == "drag" || def.Dir == "pinchin" || def.Dir == "pinchout")) return "五指手势";
+            return "双指轨迹";
+        }
+
+        private UIElement BuildBindingRow(BindingDef def, Brush textBrush, Brush subBrush, Brush dimBrush, Brush accentBrush)
+        {
+            var spec = _engine.S.Get(def.Key);
+            bool isNone = spec.Kind == "none";
+            bool isThree = BindingDefs.IsThreeFinger(def.Key);
+
+            var bgNormal = new SolidColorBrush(Color.FromRgb(0x17, 0x19, 0x24));
+            var bgHover = new SolidColorBrush(Color.FromRgb(0x1D, 0x20, 0x2F));
+            var bdNormal = new SolidColorBrush(isThree ? Color.FromRgb(0x40, 0x33, 0x1D) : Color.FromRgb(0x23, 0x26, 0x38));
+            var bdHover = new SolidColorBrush(isThree ? Color.FromRgb(0x69, 0x4B, 0x1A) : Color.FromRgb(0x36, 0x3B, 0x57));
+
+            var border = new Border
+            {
+                Background = bgNormal,
+                BorderBrush = bdNormal,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 7, 10, 7),
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            border.MouseEnter += (s, e) => { border.Background = bgHover; border.BorderBrush = bdHover; };
+            border.MouseLeave += (s, e) => { border.Background = bgNormal; border.BorderBrush = bdNormal; };
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var left = new DockPanel
+            {
+                LastChildFill = true,
+                VerticalAlignment = VerticalAlignment.Center,
+                Opacity = spec.Enabled ? 1.0 : 0.42
+            };
+
+            // 区域微标胶囊（统一对齐视觉）
+            var pill = new Border
+            {
+                Background = new SolidColorBrush(isThree ? Color.FromRgb(0x2B, 0x21, 0x11) : Color.FromRgb(0x20, 0x22, 0x33)),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(0, 0, 8, 0),
+                MinWidth = 48,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = def.EdgeName,
+                    Foreground = isThree ? new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24)) : subBrush,
+                    FontSize = 11,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                }
+            };
+            DockPanel.SetDock(pill, Dock.Left);
+            left.Children.Add(pill);
+
+            var tb = new TextBlock { FontSize = 12.2, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            tb.Inlines.Add(new Run(def.DirName) { Foreground = textBrush, FontWeight = FontWeights.Medium });
+            tb.Inlines.Add(new Run("  →  ") { Foreground = dimBrush });
+            tb.Inlines.Add(new Run(spec.Display) { Foreground = isNone ? dimBrush : accentBrush, FontWeight = isNone ? FontWeights.Normal : FontWeights.Medium });
+            left.Children.Add(tb);
+
+            Grid.SetColumn(left, 0);
+            grid.Children.Add(left);
+
+            string key = def.Key;
+            var sw = new CheckBox
+            {
+                Style = (Style)FindResource("Switch"),
+                IsChecked = spec.Enabled,
+                Margin = new Thickness(8, 0, 8, 0)
+            };
+            sw.Checked += (s, e) => SetBindingEnabled(key, left, sw, true);
+            sw.Unchecked += (s, e) => SetBindingEnabled(key, left, sw, false);
+            Grid.SetColumn(sw, 1);
+            grid.Children.Add(sw);
+
+            var btn = new Button
+            {
+                Content = "更改",
+                Style = (Style)FindResource("GhostButton"),
+                Padding = new Thickness(11, 4, 11, 4),
+                FontSize = 11.5
+            };
+            btn.Click += (s, e) => EditBinding(key);
+            Grid.SetColumn(btn, 2);
+            grid.Children.Add(btn);
+
+            border.Child = grid;
+            return border;
+        }
+
+        private void SetBindingEnabled(string key, UIElement contentRow, CheckBox sw, bool on)
+        {
+            if (_applying) return;
             var spec = _engine.S.Get(key);
+
+            // 启用已配置动作的三指手势时，同样提醒用户确认系统三指手势已关闭
+            if (on && BindingDefs.IsThreeFinger(key) && spec.Kind != "none")
+            {
+                var def = BindingDefs.Find(key);
+                string gName = def != null ? def.DirName : "三指手势";
+                if (!ActionDialog.ConfirmThreeFingerConflict(this, gName, spec.Display))
+                {
+                    _applying = true;
+                    sw.IsChecked = false;
+                    _applying = false;
+                    return;
+                }
+            }
+
             spec.Enabled = on;
-            tb.Opacity = on ? 1.0 : 0.42;
+            contentRow.Opacity = on ? 1.0 : 0.42;
             _engine.S.Save();
             LogTrace("绑定 " + key + (on ? " 启用" : " 停用"));
         }
@@ -803,14 +1007,16 @@ namespace EdgePad
         {
             var current = _engine.S.Get(key);
             bool wasEnabled = current.Enabled;
-            var dlg = new ActionDialog(current) { Owner = this };
+            var dlg = new ActionDialog(current, key) { Owner = this };
             if (dlg.ShowDialog() == true)
             {
                 dlg.Result.Enabled = wasEnabled;    // 改动作不改变开关状态
                 _engine.S.Set(key, dlg.Result);
                 _engine.S.Save();
                 BuildBindings();
-                OnNotify("已更新 " + key);
+                var def = BindingDefs.Find(key);
+                string label = def != null ? (def.EdgeName + " " + def.DirName) : key;
+                OnNotify("已更新 " + label + " → " + dlg.Result.Display);
             }
         }
     }

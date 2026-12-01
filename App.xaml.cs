@@ -199,6 +199,51 @@ namespace EdgePad
                 return;
             }
 
+            if (e.Args.Length > 0 && e.Args[0] == "--batterytest")
+            {
+                var sb = new System.Text.StringBuilder();
+                var src = new TouchpadSource();
+                string msg;
+                bool ok = src.Initialize(out msg);
+                sb.AppendLine("触摸板检测=" + ok + " " + msg);
+                BatteryInfo bi;
+                bool bok = TouchpadBattery.TryQuery(src.DevicePaths, out bi);
+                sb.AppendLine("触摸板电量=" + (bok ? (bi.Percent + "% 充电=" + bi.Charging + " 来源=" + bi.Source) : "无（有线或驱动未上报）"));
+                if (e.Args.Length > 1)
+                {
+                    BatteryInfo bi2;
+                    bool bok2 = TouchpadBattery.TryQueryByInstanceId(e.Args[1], out bi2);
+                    sb.AppendLine("指定设备[" + e.Args[1] + "] 电量=" + (bok2 ? (bi2.Percent + "% 来源=" + bi2.Source) : "无"));
+                }
+                System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "batterytest.txt"), sb.ToString());
+                Shutdown();
+                return;
+            }
+
+            if (e.Args.Length > 0 && e.Args[0] == "--brightnesstest")
+            {
+                var sb = new System.Text.StringBuilder();
+                int b0; string be0;
+                bool ok0 = Brightness.TryGet(out b0, out be0);
+                sb.AppendLine("初始亮度=" + b0 + "% 后端=" + be0 + " ok=" + ok0);
+                if (ok0)
+                {
+                    int target = b0 <= 90 ? b0 + 5 : b0 - 5;
+                    string be1;
+                    bool ok1 = Brightness.TrySet(target, out be1);
+                    System.Threading.Thread.Sleep(150);
+                    int b1; string be2;
+                    Brightness.TryGet(out b1, out be2);
+                    sb.AppendLine("写入 " + target + "% ok=" + ok1 + " 读回=" + b1 + "%");
+                    string be3;
+                    Brightness.TrySet(b0, out be3);
+                    sb.AppendLine("已还原回 " + b0 + "%");
+                }
+                System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "brightnesstest.txt"), sb.ToString());
+                Shutdown();
+                return;
+            }
+
             if (e.Args.Length > 0 && e.Args[0] == "--audiotest")
             {
                 var sb = new System.Text.StringBuilder();

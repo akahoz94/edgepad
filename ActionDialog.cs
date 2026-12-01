@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 
 namespace EdgePad
@@ -15,86 +17,337 @@ namespace EdgePad
         private const string IdCustom = "__custom";
         private const string IdCommand = "__command";
 
+        private readonly string _bindingKey;
+        private readonly bool _isThreeFinger;
         private readonly ComboBox _combo = new ComboBox();
         private readonly TextBox _text = new TextBox();
-        private readonly Button _record = new Button { Content = "录制" };
+        private readonly Button _record = new Button { Content = "录制按键" };
         private readonly TextBlock _hint = new TextBlock();
 
         private bool _recording;
 
-        public ActionDialog(ActionSpec current)
+        public ActionDialog(ActionSpec current, string bindingKey = null)
         {
-            Title = "设置边缘动作";
+            _bindingKey = bindingKey;
+            _isThreeFinger = BindingDefs.IsThreeFinger(bindingKey);
+
+            var def = bindingKey != null ? BindingDefs.Find(bindingKey) : null;
+            Title = def != null ? ("设置动作 · " + def.EdgeName + " " + def.DirName) : "设置手势动作";
             Width = 500;
-            Height = 320;
+            SizeToContent = SizeToContent.Height;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x18));
-            Foreground = new SolidColorBrush(Color.FromRgb(0xE6, 0xE6, 0xEC));
+            Background = new SolidColorBrush(Color.FromRgb(0x10, 0x11, 0x18));
+            Foreground = new SolidColorBrush(Color.FromRgb(0xEF, 0xF1, 0xF7));
 
-            BuildUi();
+            SourceInitialized += (s, e) => ApplyDarkTitleBar(this);
+
+            BuildUi(def);
             SelectCurrent(current);
         }
 
-        private void BuildUi()
+        internal static void ApplyDarkTitleBar(Window w)
         {
-            var root = new DockPanel { Margin = new Thickness(20) };
+            var hwnd = new WindowInteropHelper(w).Handle;
+            int dark = 1;
+            Native.DwmSetWindowAttribute(hwnd, 20, ref dark, 4);
+            Native.DwmSetWindowAttribute(hwnd, 19, ref dark, 4);
+        }
 
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
-            var cancel = new Button { Content = "取消", Padding = new Thickness(16, 6, 16, 6), Margin = new Thickness(0, 0, 8, 0) };
-            var ok = new Button { Content = "确定", Padding = new Thickness(16, 6, 16, 6) };
-            cancel.Click += (s, e) => { DialogResult = false; Close(); };
-            ok.Click += (s, e) => Confirm();
-            buttons.Children.Add(cancel);
-            buttons.Children.Add(ok);
-            DockPanel.SetDock(buttons, Dock.Bottom);
-            root.Children.Add(buttons);
+        internal static void OpenTouchpadSettings()
+        {
+            try { Process.Start(new ProcessStartInfo("ms-settings:devices-touchpad") { UseShellExecute = true }); }
+            catch { }
+        }
 
-            var content = new StackPanel();
+        /// <summary>设置或启用三指手势动作时的冲突确认弹窗，确保用户已关闭系统三指手势。</summary>
+        public static bool ConfirmThreeFingerConflict(Window owner, string gestureName, string actionDisplay)
+        {
+            string gName = string.IsNullOrEmpty(gestureName) ? "三指手势" : gestureName;
+            var dlg = new Window
+            {
+                Title = "系统三指手势冲突提醒",
+                Owner = owner,
+                Width = 450,
+                SizeToContent = SizeToContent.Height,
+                ResizeMode = ResizeMode.NoResize,
+                WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+                Background = new SolidColorBrush(Color.FromRgb(0x10, 0x11, 0x18)),
+                Foreground = new SolidColorBrush(Color.FromRgb(0xEF, 0xF1, 0xF7))
+            };
+            dlg.SourceInitialized += (s, e) => ApplyDarkTitleBar(dlg);
 
-            content.Children.Add(new TextBlock { Text = "动作", Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0x9A, 0xA6)), FontSize = 12, Margin = new Thickness(0, 0, 0, 6) });
+            var root = new StackPanel();
+            var shell = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(0x10, 0x11, 0x18)),
+                Padding = new Thickness(22, 20, 22, 20),
+                Child = root
+            };
 
-            _combo.Height = 30;
+            var badgeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
+            badgeRow.Children.Add(new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(0x36, 0x26, 0x10)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x78, 0x52, 0x18)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Width = 28,
+                Height = 28,
+                Margin = new Thickness(0, 0, 10, 0),
+                Child = new TextBlock
+                {
+                    Text = "!",
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
+                    FontSize = 15,
+                    FontWeight = FontWeights.Bold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            });
+            badgeRow.Children.Add(new TextBlock
+            {
+                Text = "请确认已关闭 Windows 系统三指手势",
+                FontSize = 15,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xFC, 0xD3, 0x4D)),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            root.Children.Add(badgeRow);
+
+            var card = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(0x19, 0x1A, 0x25)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x2B, 0x2E, 0x43)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(14, 12, 14, 12),
+                Margin = new Thickness(0, 0, 0, 16)
+            };
+            var descStack = new StackPanel();
+            descStack.Children.Add(new TextBlock
+            {
+                Text = "你正在为「" + gName + "」设置动作：" + (string.IsNullOrEmpty(actionDisplay) ? "自定义动作" : actionDisplay),
+                Foreground = new SolidColorBrush(Color.FromRgb(0xEF, 0xF1, 0xF7)),
+                FontSize = 12.5,
+                FontWeight = FontWeights.Medium,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 8)
+            });
+            descStack.Children.Add(new TextBlock
+            {
+                Text = "Windows 默认会将三指手势映射为「切换应用 / 任务视图 / 显示桌面」。若未在系统设置中将三指手势设为「无」，系统手势会与 EdgePad 同时触发，导致动作冲突。",
+                Foreground = new SolidColorBrush(Color.FromRgb(0xA3, 0xA8, 0xBD)),
+                FontSize = 12,
+                LineHeight = 19,
+                TextWrapping = TextWrapping.Wrap
+            });
+            card.Child = descStack;
+            root.Children.Add(card);
+
+            var btnRow = new DockPanel { LastChildFill = false };
+            var openSys = new Button
+            {
+                Content = "打开系统触摸板设置",
+                Style = (Style)Application.Current.FindResource("WarnButton"),
+                Padding = new Thickness(12, 6, 12, 6)
+            };
+            openSys.Click += (s, e) => OpenTouchpadSettings();
+            DockPanel.SetDock(openSys, Dock.Left);
+            btnRow.Children.Add(openSys);
+
+            var rightBtns = new StackPanel { Orientation = Orientation.Horizontal };
+            var cancel = new Button
+            {
+                Content = "取消",
+                Style = (Style)Application.Current.FindResource("GhostButton"),
+                Padding = new Thickness(14, 6, 14, 6),
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            cancel.Click += (s, e) => { dlg.DialogResult = false; dlg.Close(); };
+
+            var confirm = new Button
+            {
+                Content = "已关闭，继续启用",
+                Style = (Style)Application.Current.FindResource("PrimaryButton"),
+                Padding = new Thickness(14, 6, 14, 6)
+            };
+            confirm.Click += (s, e) => { dlg.DialogResult = true; dlg.Close(); };
+
+            rightBtns.Children.Add(cancel);
+            rightBtns.Children.Add(confirm);
+            DockPanel.SetDock(rightBtns, Dock.Right);
+            btnRow.Children.Add(rightBtns);
+            root.Children.Add(btnRow);
+
+            dlg.Content = shell;
+            return dlg.ShowDialog() == true;
+        }
+
+        private void BuildUi(BindingDef def)
+        {
+            var root = new StackPanel();
+            var shell = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(0x10, 0x11, 0x18)),
+                Padding = new Thickness(22, 20, 22, 20),
+                Child = root
+            };
+
+            if (def != null)
+            {
+                var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
+                header.Children.Add(new Border
+                {
+                    Background = new SolidColorBrush(Color.FromRgb(0x23, 0x1D, 0x40)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(0x4A, 0x39, 0x8F)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(8, 3, 8, 3),
+                    Margin = new Thickness(0, 0, 10, 0),
+                    Child = new TextBlock
+                    {
+                        Text = def.EdgeName,
+                        Foreground = new SolidColorBrush(Color.FromRgb(0xC4, 0xB5, 0xFD)),
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.Medium
+                    }
+                });
+                header.Children.Add(new TextBlock
+                {
+                    Text = def.DirName,
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xEF, 0xF1, 0xF7)),
+                    FontSize = 15,
+                    FontWeight = FontWeights.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                root.Children.Add(header);
+            }
+
+            if (_isThreeFinger)
+            {
+                var warnCard = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromRgb(0x26, 0x1E, 0x11)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(0x63, 0x46, 0x17)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(12, 10, 12, 10),
+                    Margin = new Thickness(0, 0, 0, 16)
+                };
+                var warnDock = new DockPanel();
+                var openBtn = new Button
+                {
+                    Content = "打开系统设置",
+                    Style = (Style)Application.Current.FindResource("WarnButton"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(12, 0, 0, 0)
+                };
+                openBtn.Click += (s, e) => OpenTouchpadSettings();
+                DockPanel.SetDock(openBtn, Dock.Right);
+                warnDock.Children.Add(openBtn);
+
+                var warnText = new StackPanel();
+                warnText.Children.Add(new TextBlock
+                {
+                    Text = "⚠ 冲突提醒：请先关闭系统三指手势",
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xFC, 0xD3, 0x4D)),
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold
+                });
+                warnText.Children.Add(new TextBlock
+                {
+                    Text = "请在 Windows 触摸板设置中将三指手势设为「无」，否则会与本手势动作冲突。",
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xD6, 0xBD, 0x8A)),
+                    FontSize = 11.5,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 3, 0, 0)
+                });
+                warnDock.Children.Add(warnText);
+                warnCard.Child = warnDock;
+                root.Children.Add(warnCard);
+            }
+
+            root.Children.Add(new TextBlock
+            {
+                Text = "预设动作",
+                Foreground = new SolidColorBrush(Color.FromRgb(0xA3, 0xA8, 0xBD)),
+                FontSize = 12,
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+
+            _combo.Height = 34;
             _combo.Margin = new Thickness(0, 0, 0, 14);
             _combo.Items.Add(MakeItem("未设置", IdNone));
             foreach (var p in Actions.Presets) _combo.Items.Add(MakeItem(p.Name, p.Id));
             _combo.Items.Add(MakeItem("自定义快捷键…", IdCustom));
             _combo.Items.Add(MakeItem("运行命令…", IdCommand));
             _combo.SelectionChanged += (s, e) => UpdateEnabled();
-            content.Children.Add(_combo);
+            root.Children.Add(_combo);
 
-            content.Children.Add(new TextBlock { Text = "按键 / 命令", Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0x9A, 0xA6)), FontSize = 12, Margin = new Thickness(0, 0, 0, 6) });
+            root.Children.Add(new TextBlock
+            {
+                Text = "按键组合 / 命令",
+                Foreground = new SolidColorBrush(Color.FromRgb(0xA3, 0xA8, 0xBD)),
+                FontSize = 12,
+                Margin = new Thickness(0, 0, 0, 6)
+            });
 
             var row = new DockPanel();
-            _record.Padding = new Thickness(12, 5, 12, 5);
+            _record.Padding = new Thickness(14, 6, 14, 6);
             _record.Margin = new Thickness(8, 0, 0, 0);
             _record.Click += (s, e) => StartRecording();
             DockPanel.SetDock(_record, Dock.Right);
-            _text.Height = 30;
+            _text.Height = 34;
             _text.VerticalContentAlignment = VerticalAlignment.Center;
-            _text.Padding = new Thickness(8, 0, 8, 0);
             row.Children.Add(_record);
             row.Children.Add(_text);
-            content.Children.Add(row);
+            root.Children.Add(row);
 
-            _hint.Text = "选择预设，或点“录制”后按下组合键；选“运行命令”时填写 cmd 命令。";
-            _hint.Foreground = new SolidColorBrush(Color.FromRgb(0x70, 0x70, 0x80));
-            _hint.FontSize = 11;
+            _hint.Text = _bindingKey == "PAD.drag3"
+                ? "推荐选择「拖动窗口」或「模拟左键拖拽」；也可选择任意快捷键或命令。"
+                : _isThreeFinger
+                    ? "推荐选择「最大化⇄最小化」「最大化（当前窗口）」「显示桌面」或任意快捷键。"
+                    : "选择预设动作，或选“自定义快捷键”后点“录制按键”；选“运行命令”时填写 cmd 命令。";
+            _hint.Foreground = new SolidColorBrush(Color.FromRgb(0x72, 0x77, 0x8F));
+            _hint.FontSize = 11.5;
             _hint.TextWrapping = TextWrapping.Wrap;
-            _hint.Margin = new Thickness(0, 12, 0, 0);
-            content.Children.Add(_hint);
+            _hint.Margin = new Thickness(0, 10, 0, 0);
+            root.Children.Add(_hint);
 
-            root.Children.Add(content);
-            Content = root;
+            var buttons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 18, 0, 0)
+            };
+            var cancel = new Button
+            {
+                Content = "取消",
+                Style = (Style)Application.Current.FindResource("GhostButton"),
+                Padding = new Thickness(18, 7, 18, 7),
+                Margin = new Thickness(0, 0, 10, 0)
+            };
+            var ok = new Button
+            {
+                Content = "保存动作",
+                Style = (Style)Application.Current.FindResource("PrimaryButton"),
+                Padding = new Thickness(18, 7, 18, 7)
+            };
+            cancel.Click += (s, e) => { DialogResult = false; Close(); };
+            ok.Click += (s, e) => Confirm();
+            buttons.Children.Add(cancel);
+            buttons.Children.Add(ok);
+            root.Children.Add(buttons);
+
+            Content = shell;
 
             PreviewKeyDown += OnKeyDownCapture;
         }
 
         private static ComboBoxItem MakeItem(string text, string tag)
         {
-            var item = new ComboBoxItem { Content = text, Tag = tag };
-            item.Padding = new Thickness(8, 4, 8, 4);
-            return item;
+            return new ComboBoxItem { Content = text, Tag = tag };
         }
 
         private void SelectCurrent(ActionSpec current)
@@ -140,7 +393,8 @@ namespace EdgePad
         private void StartRecording()
         {
             _recording = true;
-            _hint.Text = "正在录制……按下组合键（Esc 取消）";
+            _hint.Text = "正在录制……按下组合键（按 Esc 取消）";
+            _hint.Foreground = new SolidColorBrush(Color.FromRgb(0xA7, 0x92, 0xFF));
             Focus();
             Keyboard.Focus(this);
         }
@@ -151,7 +405,13 @@ namespace EdgePad
             e.Handled = true;
 
             Key key = e.Key == Key.System ? e.SystemKey : e.Key;
-            if (key == Key.Escape) { _recording = false; _hint.Text = "已取消录制"; return; }
+            if (key == Key.Escape)
+            {
+                _recording = false;
+                _hint.Text = "已取消录制";
+                _hint.Foreground = new SolidColorBrush(Color.FromRgb(0x72, 0x77, 0x8F));
+                return;
+            }
             if (key == Key.LeftCtrl || key == Key.RightCtrl || key == Key.LeftShift || key == Key.RightShift ||
                 key == Key.LeftAlt || key == Key.RightAlt || key == Key.LWin || key == Key.RWin)
                 return;
@@ -170,6 +430,7 @@ namespace EdgePad
             _text.Text = string.Join("+", parts);
             _recording = false;
             _hint.Text = "已录制：" + _text.Text;
+            _hint.Foreground = new SolidColorBrush(Color.FromRgb(0x34, 0xD3, 0x99));
         }
 
         private void Confirm()
@@ -177,19 +438,30 @@ namespace EdgePad
             string tag = SelectedTag();
             string value = (_text.Text ?? "").Trim();
 
-            if (tag == IdNone) Result = Actions.None();
+            ActionSpec candidate;
+            if (tag == IdNone) candidate = Actions.None();
             else if (tag == IdCommand)
             {
                 if (value.Length == 0) { _hint.Text = "请填写要运行的命令"; return; }
-                Result = new ActionSpec { Kind = "open", Value = value, Display = "运行 " + value };
+                candidate = new ActionSpec { Kind = "open", Value = value, Display = "运行 " + value };
             }
             else if (tag == IdCustom)
             {
                 if (value.Length == 0) { _hint.Text = "请录制或填写按键组合"; return; }
-                Result = new ActionSpec { Kind = "keys", Value = value, Display = value };
+                candidate = new ActionSpec { Kind = "keys", Value = value, Display = value };
             }
-            else Result = Actions.FromPreset(tag);
+            else candidate = Actions.FromPreset(tag);
 
+            // 设置三指手势为有效动作时，再次弹框确认系统三指手势已关闭
+            if (_isThreeFinger && candidate.Kind != "none")
+            {
+                var def = _bindingKey != null ? BindingDefs.Find(_bindingKey) : null;
+                string gName = def != null ? def.DirName : "三指手势";
+                if (!ConfirmThreeFingerConflict(this, gName, candidate.Display))
+                    return;
+            }
+
+            Result = candidate;
             DialogResult = true;
             Close();
         }

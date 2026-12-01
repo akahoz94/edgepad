@@ -45,6 +45,16 @@ namespace EdgePad
         public int MaxY { get; private set; } = 1275;
         public int DeviceCount => _devs.Count;
         public string DeviceLabel { get; private set; } = "未找到精准触摸板";
+        public string[] DevicePaths
+        {
+            get
+            {
+                var arr = new string[_devs.Count];
+                int i = 0;
+                foreach (var k in _devs.Keys) arr[i++] = k;
+                return arr;
+            }
+        }
 
         public event Action<string> DeviceLog;
 

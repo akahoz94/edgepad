@@ -26,7 +26,7 @@ namespace EdgePad
             var sa = Settings.Load(a);
             Check(sb, "老 L.tap 改名成 L.tap2 且内容不变", sa.Get("L.tap2").Value == "VolumeMute", ref pass, ref fail);
             Check(sb, "老键 L.tap 已被移除", !sa.Bindings.ContainsKey("L.tap"), ref pass, ref fail);
-            Check(sb, "Schema → 5", sa.Schema == 5, ref pass, ref fail);
+            Check(sb, "Schema → 6", sa.Schema == 6, ref pass, ref fail);
 
             // A2 老配置的 R.tap=静音 → 先按 v1 清空，再改名
             string a2 = System.IO.Path.Combine(dir, "a2.json");
@@ -53,6 +53,26 @@ namespace EdgePad
             var sc2 = Settings.Load(c2);
             Check(sb, "PAD.l 的 Win+L 改成 syslock", sc2.Get("PAD.l").Kind == "syslock", ref pass, ref fail);
 
+            // C3 v5 老默认上边缘（后退/前进）迁移成亮度调节；用户改过的上边缘保留原样
+            string c3 = System.IO.Path.Combine(dir, "c3.json");
+            File.WriteAllText(c3, "{\"Schema\":5,\"Bindings\":{\"T.left\":{\"Kind\":\"keys\",\"Value\":\"Alt+Left\",\"Display\":\"后退\",\"Enabled\":true},\"T.right\":{\"Kind\":\"keys\",\"Value\":\"Alt+Right\",\"Display\":\"前进\",\"Enabled\":true}}}");
+            var sc3 = Settings.Load(c3);
+            Check(sb, "v5 默认 T.left/T.right 迁移为亮度调节",
+                sc3.Get("T.left").Kind == "brightness" && sc3.Get("T.left").Value == "down"
+                && sc3.Get("T.right").Kind == "brightness" && sc3.Get("T.right").Value == "up",
+                ref pass, ref fail);
+            Check(sb, "新键 PAD.drag3 / pinchin3 / pinchout3 补齐且默认未设置",
+                sc3.Get("PAD.drag3").Kind == "none"
+                && sc3.Get("PAD.pinchin3").Kind == "none"
+                && sc3.Get("PAD.pinchout3").Kind == "none", ref pass, ref fail);
+
+            string c4 = System.IO.Path.Combine(dir, "c4.json");
+            File.WriteAllText(c4, "{\"Schema\":5,\"Bindings\":{\"T.left\":{\"Kind\":\"keys\",\"Value\":\"Ctrl+Z\",\"Display\":\"撤销\",\"Enabled\":true},\"T.right\":{\"Kind\":\"keys\",\"Value\":\"Ctrl+Y\",\"Display\":\"重做\",\"Enabled\":true}}}");
+            var sc4 = Settings.Load(c4);
+            Check(sb, "用户自定义 T.left/T.right 迁移时不覆盖",
+                sc4.Get("T.left").Value == "Ctrl+Z" && sc4.Get("T.right").Value == "Ctrl+Y",
+                ref pass, ref fail);
+
             // D v4 配置原样
             string d = System.IO.Path.Combine(dir, "d.json");
             File.WriteAllText(d, Old("L.tap2", "keys", "VolumeMute", 4));
@@ -67,9 +87,19 @@ namespace EdgePad
             Check(sb, "默认 左上角双击=Esc", se.Get("TL.tap2").Value == "Esc", ref pass, ref fail);
             Check(sb, "默认 右上角双击=窗口截图", se.Get("TR.tap2").Value == "Alt+PrintScreen", ref pass, ref fail);
             Check(sb, "默认 右上角三击=全屏截图", se.Get("TR.tap3").Value == "Ctrl+PrintScreen", ref pass, ref fail);
-            Check(sb, "默认 左下角双击=未设置", se.Get("BL.tap2").Kind == "none", ref pass, ref fail);
+            Check(sb, "默认 右边缘上滑=向上滚动 / 下滑=向下滚动",
+                se.Get("R.up").Kind == "scroll" && se.Get("R.up").Value == "up"
+                && se.Get("R.down").Kind == "scroll" && se.Get("R.down").Value == "down", ref pass, ref fail);
+            Check(sb, "默认 底边缘左滑=后退 / 右滑=前进",
+                se.Get("B.left").Value == "Alt+Left" && se.Get("B.right").Value == "Alt+Right", ref pass, ref fail);
+            Check(sb, "默认 顶边缘双击=截图 / 底边缘双击=播放暂停",
+                se.Get("T.tap2").Value == "Win+Shift+S" && se.Get("B.tap2").Value == "MediaPlayPause", ref pass, ref fail);
+            Check(sb, "默认 左下角双击=下一首 / 三击=上一首",
+                se.Get("BL.tap2").Value == "MediaNext" && se.Get("BL.tap3").Value == "MediaPrev", ref pass, ref fail);
             Check(sb, "默认 右下角三击=未设置", se.Get("BR.tap3").Kind == "none", ref pass, ref fail);
             Check(sb, "默认 右边缘双击=未设置", se.Get("R.tap2").Kind == "none", ref pass, ref fail);
+            Check(sb, "默认 双指画 X 停用 / 三指留空 / 五指启用",
+                !se.Get("PAD.x").Enabled && se.Get("PAD.drag3").Kind == "none" && se.Get("PAD.drag").Enabled, ref pass, ref fail);
 
             // F 绑定表分组齐全
             int swipe = 0, tap = 0, pad = 0, corners = 0;
@@ -80,7 +110,7 @@ namespace EdgePad
                 else if (def.Group == "pad") pad++;
                 if (def.Edge == "TL" || def.Edge == "TR" || def.Edge == "BL" || def.Edge == "BR") corners++;
             }
-            Check(sb, "滑动 8 项 / 点击 12 项 / 全板 6 项", swipe == 8 && tap == 12 && pad == 6,
+            Check(sb, "滑动 8 项 / 点击 12 项 / 全板 9 项", swipe == 8 && tap == 12 && pad == 9,
                   ref pass, ref fail);
             Check(sb, "四个角落共 8 个动作", corners == 8, ref pass, ref fail);
 

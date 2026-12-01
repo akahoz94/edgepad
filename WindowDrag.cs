@@ -18,6 +18,10 @@ namespace EdgePad
         bool TryCurrent(out IntPtr hwnd);
         bool CycleWindow(IntPtr hwnd);
         bool MaximizeWindow(IntPtr hwnd);
+        bool TryGetCursor(out int x, out int y);
+        void MouseDown();
+        void MouseMoveTo(int x, int y);
+        void MouseUp();
     }
 
     public sealed class SystemWindowTarget : IWindowTarget
@@ -157,6 +161,51 @@ namespace EdgePad
         {
             if (hwnd == IntPtr.Zero) return false;
             return Native.ShowWindow(hwnd, 3);                               // SW_MAXIMIZE
+        }
+
+        public bool TryGetCursor(out int x, out int y)
+        {
+            Native.POINT p;
+            if (!Native.GetCursorPos(out p)) { x = 0; y = 0; return false; }
+            x = p.X;
+            y = p.Y;
+            return true;
+        }
+
+        public void MouseDown()
+        {
+            var arr = new Native.INPUT[1];
+            arr[0].type = 0;                  // INPUT_MOUSE
+            arr[0].u.mi.dwFlags = 0x0002;     // MOUSEEVENTF_LEFTDOWN
+            Injector.Post(arr);
+        }
+
+        public void MouseMoveTo(int x, int y)
+        {
+            int vx = Native.GetSystemMetrics(76);                    // SM_XVIRTUALSCREEN
+            int vy = Native.GetSystemMetrics(77);                    // SM_YVIRTUALSCREEN
+            int vw = Math.Max(2, Native.GetSystemMetrics(78));       // SM_CXVIRTUALSCREEN
+            int vh = Math.Max(2, Native.GetSystemMetrics(79));       // SM_CYVIRTUALSCREEN
+
+            int ax = (int)Math.Round((x - vx) * 65535.0 / (vw - 1));
+            int ay = (int)Math.Round((y - vy) * 65535.0 / (vh - 1));
+            if (ax < 0) ax = 0; else if (ax > 65535) ax = 65535;
+            if (ay < 0) ay = 0; else if (ay > 65535) ay = 65535;
+
+            var arr = new Native.INPUT[1];
+            arr[0].type = 0;
+            arr[0].u.mi.dx = ax;
+            arr[0].u.mi.dy = ay;
+            arr[0].u.mi.dwFlags = 0x0001 | 0x8000 | 0x4000;          // MOVE | ABSOLUTE | VIRTUALDESK
+            Injector.Post(arr);
+        }
+
+        public void MouseUp()
+        {
+            var arr = new Native.INPUT[1];
+            arr[0].type = 0;                  // INPUT_MOUSE
+            arr[0].u.mi.dwFlags = 0x0004;     // MOUSEEVENTF_LEFTUP
+            Injector.Post(arr);
         }
 
         private static bool IsSystemWindow(IntPtr h)
