@@ -12,17 +12,18 @@ namespace EdgePad
 {
     /// <summary>
     /// 仿 macOS「晃动鼠标指针以定位」检测器（纯算术、零分配，可直接运行在低级鼠标钩子线程并单独做单元测试）。
-    /// 核心判定：短时间窗内快速来回折返（方向反转次数 >= 3 且累计路程 >= 280px），
-    /// 避免单向快速甩鼠标或慢速移动产生误触发。
+    /// 核心判定：短时间窗（450ms）内同一轴向上快速大幅来回折返 >= 4 次且累计路程 >= 650px，
+    /// 避免日常 S 型移动、瞄准微调、单向快甩或慢速移动产生误触发。
     /// </summary>
     public sealed class ShakeDetector
     {
-        private const int WindowMs = 520;         // 晃动统计时间窗
-        private const int MinReversals = 3;       // 窗口内至少折返 3 次（如 右→左→右→左）
-        private const int MinStrokePx = 24;       // 单段至少走够 24px 才算有效折返（滤除微抖）
-        private const int MaxStrokeMs = 280;      // 单段折返间隔过长不算快速晃动
-        private const double MinTotalDist = 280;  // 窗口内累计位移下限（像素）
-        private const int HoldMs = 460;           // 停止晃动后保持放大多长时间再收回
+        private const int WindowMs = 450;         // 晃动统计时间窗
+        private const int MinReversals = 4;       // 同轴窗口内至少折返 4 次（如 右→左→右→左→右）
+        private const int MinStrokePx = 45;       // 单段至少走够 45px 才算有效折返
+        private const int MaxStrokeMs = 190;      // 单段耗时超过 190ms 不算快速晃动
+        private const double MinTotalDist = 650;  // 窗口内累计位移下限（像素）
+        private const int HoldMs = 380;           // 停止晃动后保持放大时间
+        private const int BucketMs = 16;          // 路程按 16ms 分桶，兼容 125Hz~1000Hz 鼠标回报率
 
         private bool _hasPrev;
         private int _px, _py;
@@ -32,13 +33,14 @@ namespace EdgePad
         private int _strokeX, _strokeY;
         private long _strokeXMs, _strokeYMs;
 
-        private readonly long[] _revTs = new long[8];
-        private int _revIdx;
+        // X / Y 分轴记录折返时间戳，防止日常斜向/弧线移动把双轴次数混加导致误触发
+        private readonly long[] _revX = new long[8];
+        private readonly long[] _revY = new long[8];
+        private int _revXIdx, _revYIdx;
 
-        // 环形采样缓冲，用来统计时间窗内的累计路程（无 GC）
-        private readonly long[] _distTs = new long[64];
-        private readonly double[] _distVal = new double[64];
-        private int _distIdx;
+        // 32 个 16ms 路程桶（覆盖 512ms，无 GC，不受鼠标轮询率影响）
+        private readonly long[] _bucketId = new long[32];
+        private readonly double[] _bucketDist = new double[32];
 
         private long _activeUntilMs;
 
@@ -48,9 +50,10 @@ namespace EdgePad
             _dirX = 0; _dirY = 0;
             _strokeX = 0; _strokeY = 0;
             _activeUntilMs = 0;
-            Array.Clear(_revTs, 0, _revTs.Length);
-            Array.Clear(_distTs, 0, _distTs.Length);
-            Array.Clear(_distVal, 0, _distVal.Length);
+            Array.Clear(_revX, 0, _revX.Length);
+            Array.Clear(_revY, 0, _revY.Length);
+            Array.Clear(_bucketId, 0, _bucketId.Length);
+            Array.Clear(_bucketDist, 0, _bucketDist.Length);
         }
 
         public bool IsActive(long nowMs)
@@ -75,30 +78,29 @@ namespace EdgePad
             int dx = x - _px;
             int dy = y - _py;
             _px = x; _py = y;
-            long dt = Math.Max(1, nowMs - _lastMs);
             _lastMs = nowMs;
 
             if (dx == 0 && dy == 0) return IsActive(nowMs);
 
             double step = Math.Sqrt((double)dx * dx + (double)dy * dy);
-            _distTs[_distIdx] = nowMs;
-            _distVal[_distIdx] = step;
-            _distIdx = (_distIdx + 1) % _distTs.Length;
+            AddDistance(step, nowMs);
 
-            // X / Y 双轴独立检测快速折返（横向晃、纵向晃、画圈晃都能识别）
-            TrackAxis(dx, nowMs, ref _dirX, ref _strokeX, ref _strokeXMs);
-            TrackAxis(dy, nowMs, ref _dirY, ref _strokeY, ref _strokeYMs);
+            // X / Y 分轴检测快速折返（横向晃或纵向晃均可，互不混加）
+            TrackAxis(dx, nowMs, ref _dirX, ref _strokeX, ref _strokeXMs, _revX, ref _revXIdx);
+            TrackAxis(dy, nowMs, ref _dirY, ref _strokeY, ref _strokeYMs, _revY, ref _revYIdx);
 
-            // 已在放大期间：只要仍在较快移动就续期，避免边晃边缩回去
+            int maxRev = Math.Max(CountRecent(_revX, nowMs), CountRecent(_revY, nowMs));
+            double recentDist = SumRecentDist(nowMs);
+
+            // 已在放大期间：仅当仍在持续来回晃动时续期；一旦停晃去点目标，立刻准备收回
             if (IsActive(nowMs))
             {
-                double speedPxPerSec = step * 1000.0 / dt;
-                if (speedPxPerSec >= 650 || CountRecentReversals(nowMs) >= 2)
+                if (maxRev >= 3 && recentDist >= 360)
                     Volatile.Write(ref _activeUntilMs, nowMs + HoldMs);
                 return true;
             }
 
-            if (CountRecentReversals(nowMs) >= MinReversals && SumRecentDist(nowMs) >= MinTotalDist)
+            if (maxRev >= MinReversals && recentDist >= MinTotalDist)
             {
                 Volatile.Write(ref _activeUntilMs, nowMs + HoldMs);
                 return true;
@@ -107,7 +109,23 @@ namespace EdgePad
             return false;
         }
 
-        private void TrackAxis(int d, long nowMs, ref int dir, ref int stroke, ref long strokeMs)
+        private void AddDistance(double step, long nowMs)
+        {
+            long bid = nowMs / BucketMs;
+            int slot = (int)(bid & 31);
+            if (_bucketId[slot] != bid)
+            {
+                _bucketId[slot] = bid;
+                _bucketDist[slot] = step;
+            }
+            else
+            {
+                _bucketDist[slot] += step;
+            }
+        }
+
+        private static void TrackAxis(int d, long nowMs, ref int dir, ref int stroke, ref long strokeMs,
+                                      long[] revTs, ref int revIdx)
         {
             if (d == 0) return;
             int s = d > 0 ? 1 : -1;
@@ -124,32 +142,33 @@ namespace EdgePad
                 return;
             }
 
-            // 方向反转：前一段位移足够且耗时不长，记为一次有效折返
+            // 方向反转：前一段位移足够且够快，记为一次有效折返
             if (stroke >= MinStrokePx && nowMs - strokeMs <= MaxStrokeMs)
             {
-                _revTs[_revIdx] = nowMs;
-                _revIdx = (_revIdx + 1) % _revTs.Length;
+                revTs[revIdx] = nowMs;
+                revIdx = (revIdx + 1) % revTs.Length;
             }
             dir = s;
             stroke = Math.Abs(d);
             strokeMs = nowMs;
         }
 
-        private int CountRecentReversals(long nowMs)
+        private static int CountRecent(long[] revTs, long nowMs)
         {
             int count = 0;
             long cutoff = nowMs - WindowMs;
-            for (int i = 0; i < _revTs.Length; i++)
-                if (_revTs[i] > cutoff && _revTs[i] <= nowMs) count++;
+            for (int i = 0; i < revTs.Length; i++)
+                if (revTs[i] > cutoff && revTs[i] <= nowMs) count++;
             return count;
         }
 
         private double SumRecentDist(long nowMs)
         {
             double sum = 0;
-            long cutoff = nowMs - WindowMs;
-            for (int i = 0; i < _distTs.Length; i++)
-                if (_distTs[i] > cutoff && _distTs[i] <= nowMs) sum += _distVal[i];
+            long minBid = (nowMs - WindowMs) / BucketMs;
+            long maxBid = nowMs / BucketMs;
+            for (int i = 0; i < _bucketId.Length; i++)
+                if (_bucketId[i] >= minBid && _bucketId[i] <= maxBid) sum += _bucketDist[i];
             return sum;
         }
     }

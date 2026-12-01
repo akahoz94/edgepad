@@ -904,20 +904,34 @@ namespace EdgePad
                 return drag5NoPinch.Moves >= 1 && drag5NoPinch.CycleCalls == 0 && drag5NoPinch.MaxCalls == 0;
             }, "移动=" + drag5NoPinch.Moves + " 切换=" + drag5NoPinch.CycleCalls);
 
-            // CN 晃动放大光标：快速左右折返触发
+            // CN 晃动放大光标：快速大幅左右折返 4 次触发
             CheckBool(sb, "快速晃动鼠标触发放大定位", () =>
             {
                 var sd = new ShakeDetector();
                 long t = 1000;
                 bool fired = false;
-                int[] xs = { 500, 620, 480, 630, 470, 610 };
+                int[] xs = { 500, 680, 480, 690, 470, 680, 490 };
                 foreach (var x in xs)
                 {
                     if (sd.Feed(x, 400, t)) fired = true;
-                    t += 60;
+                    t += 55;
                 }
                 return fired && sd.IsActive(t);
             }, "快速左右晃动未触发放大");
+
+            // CN2 日常轻度弧线/斜向移动（双轴各 1~2 次折返）不误触发
+            CheckBool(sb, "日常弧线斜向移动不误触发放大", () =>
+            {
+                var sd = new ShakeDetector();
+                long t = 1000;
+                int[,] pts = { { 500, 400 }, { 580, 460 }, { 520, 410 }, { 590, 470 }, { 540, 430 } };
+                for (int i = 0; i < pts.GetLength(0); i++)
+                {
+                    if (sd.Feed(pts[i, 0], pts[i, 1], t)) return false;
+                    t += 70;
+                }
+                return !sd.IsActive(t);
+            }, "日常轻度弧线移动误触发了放大");
 
             // CO 单向快速甩动（无折返）不能误触发
             CheckBool(sb, "单向快速甩鼠标不误触发放大", () =>
@@ -964,9 +978,9 @@ namespace EdgePad
             {
                 var sd = new ShakeDetector();
                 long t = 1000;
-                int[] xs = { 500, 620, 480, 630, 470, 610 };
-                foreach (var x in xs) { sd.Feed(x, 400, t); t += 60; }
-                return sd.IsActive(t) && !sd.IsActive(t + 600);
+                int[] xs = { 500, 680, 480, 690, 470, 680, 490 };
+                foreach (var x in xs) { sd.Feed(x, 400, t); t += 55; }
+                return sd.IsActive(t) && !sd.IsActive(t + 500);
             }, "停止晃动后未正确收回");
 
             sb.AppendLine();
