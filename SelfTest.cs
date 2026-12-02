@@ -716,7 +716,180 @@ namespace EdgePad
                    && !Engine.IsBrightness(Actions.FromPreset("vol.up")),
                 "默认上边缘亮度绑定不正确");
 
-            // ===== 三指轨迹（拖/捏合已删除，换成画手势，走 PAD.*3 独立绑定） =====
+            // ===== 三指固定手势（v1.1.0 原版恢复：拖动/捏合，与三指轨迹共存） =====
+
+            // CC 三指拖动：绑定拖动窗口后可抓取并移动窗口 + 松手吸附
+            var threeWinTarget = new FakeTarget { PendingZone = SnapZone.Right };
+            CheckBool(sb, "三指拖动窗口并吸附", () =>
+            {
+                long t3 = 1000;
+                Play(e =>
+                {
+                    e.Target = threeWinTarget;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("windowdrag"));
+                    Feed(e, 3, 900, 600); t3 += 80;
+                    Feed(e, 3, 900, 600); t3 += 10;
+                    Feed(e, 3, 1080, 600); t3 += 10;
+                    Feed(e, 0, 0, 0);
+                }, null, () => t3);
+                return threeWinTarget.Captures == 1 && threeWinTarget.LastX == 200 && threeWinTarget.LastY == 100
+                    && threeWinTarget.SnapApplies == 1 && threeWinTarget.AppliedZone == SnapZone.Right;
+            }, "抓取=" + threeWinTarget.Captures + " 位置=(" + threeWinTarget.LastX + "," + threeWinTarget.LastY + ") 吸附=" + threeWinTarget.SnapApplies);
+
+            // CD 三指拖动：绑定模拟左键拖拽（按下 → 移动 → 抬起）
+            var threeMouseTarget = new FakeTarget();
+            CheckBool(sb, "三指模拟左键拖拽", () =>
+            {
+                long t3m = 1000;
+                Play(e =>
+                {
+                    e.Target = threeMouseTarget;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("mousedrag"));
+                    Feed(e, 3, 900, 600); t3m += 80;
+                    Feed(e, 3, 900, 600); t3m += 10;
+                    Feed(e, 3, 1080, 727.5); t3m += 10;
+                    Feed(e, 0, 0, 0);
+                }, null, () => t3m);
+                return threeMouseTarget.MouseDowns == 1 && threeMouseTarget.MouseUps == 1
+                    && threeMouseTarget.MouseMoves == 1 && threeMouseTarget.LastMouseX == 400 && threeMouseTarget.LastMouseY == 400;
+            }, "down=" + threeMouseTarget.MouseDowns + " up=" + threeMouseTarget.MouseUps
+               + " moves=" + threeMouseTarget.MouseMoves + " pos=(" + threeMouseTarget.LastMouseX + "," + threeMouseTarget.LastMouseY + ")");
+
+            // CE 三指拖动：绑定普通快捷键动作，拖过阈值触发一次
+            {
+                long t3k = 1000;
+                var fired3 = Play(e =>
+                {
+                    e.S.Set("PAD.drag3", Actions.FromPreset("taskview"));
+                    Feed(e, 3, 900, 600); t3k += 80;
+                    Feed(e, 3, 900, 600); t3k += 10;
+                    Feed(e, 3, 1100, 600); t3k += 10;
+                    Feed(e, 3, 1300, 600); t3k += 10;
+                    Feed(e, 0, 0, 0);
+                }, null, () => t3k);
+                Check(sb, "三指拖动绑定快捷键只触发一次", fired3, new[] { "PAD.drag3" });
+            }
+
+            // CF 三指向内捏合（默认未绑定，绑定后触发）
+            var pinchIn3 = new FakeTarget();
+            CheckBool(sb, "三指向内捏合", () =>
+            {
+                Play(e =>
+                {
+                    e.Target = pinchIn3;
+                    e.S.Set("PAD.pinchin3", Actions.FromPreset("wincycle"));
+                    FeedSpread3(e, 900, 600, 180);
+                    FeedSpread3(e, 900, 600, 110);   // 间距比 0.61
+                    Feed(e, 0, 0, 0);
+                }, null, null, false);
+                return pinchIn3.CycleCalls == 1 && pinchIn3.MaxCalls == 0 && pinchIn3.Moves == 0;
+            }, "切换=" + pinchIn3.CycleCalls + " 最大化=" + pinchIn3.MaxCalls + " 移动=" + pinchIn3.Moves);
+
+            // CG 三指向外捏合（默认未绑定，绑定后触发）
+            var pinchOut3 = new FakeTarget();
+            CheckBool(sb, "三指向外捏合", () =>
+            {
+                Play(e =>
+                {
+                    e.Target = pinchOut3;
+                    e.S.Set("PAD.pinchout3", Actions.FromPreset("winmaxwin"));
+                    FeedSpread3(e, 900, 600, 140);
+                    FeedSpread3(e, 900, 600, 240);   // 间距比 1.71
+                    Feed(e, 0, 0, 0);
+                }, null, null, false);
+                return pinchOut3.MaxCalls == 1 && pinchOut3.CycleCalls == 0 && pinchOut3.Moves == 0;
+            }, "切换=" + pinchOut3.CycleCalls + " 最大化=" + pinchOut3.MaxCalls + " 移动=" + pinchOut3.Moves);
+
+            // CH 三指平移不误判为捏合
+            var stillDrag3 = new FakeTarget();
+            CheckBool(sb, "三指平移不误判为捏合", () =>
+            {
+                long t3s = 1000;
+                Play(e =>
+                {
+                    e.Target = stillDrag3;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("windowdrag"));
+                    e.S.Set("PAD.pinchin3", Actions.FromPreset("wincycle"));
+                    e.S.Set("PAD.pinchout3", Actions.FromPreset("winmaxwin"));
+                    FeedSpread3(e, 900, 600, 160); t3s += 80;
+                    FeedSpread3(e, 900, 600, 162); t3s += 10;
+                    FeedSpread3(e, 1080, 600, 162);
+                    Feed(e, 0, 0, 0);
+                }, null, () => t3s);
+                return stillDrag3.Moves > 0 && stillDrag3.CycleCalls == 0 && stillDrag3.MaxCalls == 0;
+            }, "移动=" + stillDrag3.Moves + " 切换=" + stillDrag3.CycleCalls + " 最大化=" + stillDrag3.MaxCalls);
+
+            // CI 三指固定手势识别标示与默认留空
+            CheckBool(sb, "三指固定手势默认留空且带冲突标记",
+                () => BindingDefs.IsThreeFinger("PAD.drag3")
+                   && BindingDefs.IsThreeFinger("PAD.pinchin3")
+                   && BindingDefs.IsThreeFinger("PAD.pinchout3")
+                   && !BindingDefs.IsThreeFinger("PAD.drag")
+                   && !BindingDefs.IsThreeFinger("T.left")
+                   && Settings.CreateDefault().Get("PAD.drag3").Kind == "none"
+                   && Settings.CreateDefault().Get("PAD.pinchin3").Kind == "none"
+                   && Settings.CreateDefault().Get("PAD.pinchout3").Kind == "none",
+                "三指固定手势默认或 IsThreeFinger 判定不正确");
+
+            // CJ 三指拖动折返且中途手指大幅收拢，不能误触发三指捏合
+            var drag3Back = new FakeTarget();
+            CheckBool(sb, "三指拖动折返且手指收拢不误触发捏合", () =>
+            {
+                long t3b = 1000;
+                Play(e =>
+                {
+                    e.Target = drag3Back;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("windowdrag"));
+                    e.S.Set("PAD.pinchin3", Actions.FromPreset("wincycle"));
+                    e.S.Set("PAD.pinchout3", Actions.FromPreset("winmaxwin"));
+                    FeedSpread3(e, 900, 600, 160); t3b += 80;
+                    FeedSpread3(e, 900, 600, 160); t3b += 10;
+                    FeedSpread3(e, 1120, 600, 160); t3b += 10;  // 拖出去
+                    FeedSpread3(e, 910, 600, 95);   t3b += 10;  // 拖回起点附近且指距骤减 40%
+                    Feed(e, 0, 0, 0);
+                }, null, () => t3b, false);
+                return drag3Back.Moves >= 2 && drag3Back.CycleCalls == 0 && drag3Back.MaxCalls == 0;
+            }, "移动=" + drag3Back.Moves + " 切换=" + drag3Back.CycleCalls + " 最大化=" + drag3Back.MaxCalls);
+
+            // CL 拖动起手平移主导时不误触发捏合
+            var fastDrag3 = new FakeTarget();
+            CheckBool(sb, "拖动起手平移主导时不误触发捏合", () =>
+            {
+                long tfd = 1000;
+                Play(e =>
+                {
+                    e.Target = fastDrag3;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("windowdrag"));
+                    e.S.Set("PAD.pinchin3", Actions.FromPreset("wincycle"));
+                    e.S.Set("PAD.pinchout3", Actions.FromPreset("winmaxwin"));
+                    FeedSpread3(e, 900, 600, 120); tfd += 30;
+                    FeedSpread3(e, 975, 600, 148); tfd += 50;   // 平移 0.042 同时轻微张开
+                    FeedSpread3(e, 1080, 600, 155); tfd += 10;  // 落稳起拖
+                    FeedSpread3(e, 1180, 600, 155); tfd += 10;  // 持续跟手移动
+                    Feed(e, 0, 0, 0);
+                }, null, () => tfd, false);
+                return fastDrag3.Moves >= 1 && fastDrag3.CycleCalls == 0 && fastDrag3.MaxCalls == 0;
+            }, "移动=" + fastDrag3.Moves + " 切换=" + fastDrag3.CycleCalls + " 最大化=" + fastDrag3.MaxCalls);
+
+            // CN 绑定三指轨迹后，三指移动不再进入拖动（绑定仲裁）
+            var strokeBlockDrag = new FakeTarget();
+            CheckBool(sb, "绑定三指轨迹后拖动让位（仲裁生效）", () =>
+            {
+                long tsa = 1000;
+                Play(e =>
+                {
+                    e.Target = strokeBlockDrag;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("windowdrag"));
+                    e.S.Set("PAD.l3", Actions.FromPreset("taskview"));   // 轨迹绑定 → 拖动不激活
+                    Feed(e, 3, 900, 600); tsa += 80;
+                    Feed(e, 3, 900, 600); tsa += 10;
+                    Feed(e, 3, 1300, 600); tsa += 10;
+                    Feed(e, 0, 0, 0);
+                }, null, () => tsa);
+                return strokeBlockDrag.Captures == 0 && strokeBlockDrag.Moves == 0;
+            }, "抓取=" + strokeBlockDrag.Captures + " 移动=" + strokeBlockDrag.Moves);
+
+            // ===== 三指轨迹（与拖动/捏合共存，走 PAD.*3 独立绑定） =====
 
             // 三指轨迹：画 L 触发 PAD.l3，双指画 L 走 PAD.l，互不干扰
             CheckBool(sb, "三指轨迹：画 L 触发 PAD.l3 独立槽位", () =>

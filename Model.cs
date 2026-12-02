@@ -67,6 +67,10 @@ namespace EdgePad
             new BindingDef { Key = "PAD.circle", Edge = "PAD", Dir = "circle", EdgeName = "双指", DirName = "画圈",  Group = "pad" },
             new BindingDef { Key = "PAD.z",      Edge = "PAD", Dir = "z",      EdgeName = "双指", DirName = "画 Z",   Group = "pad" },
             new BindingDef { Key = "PAD.s",      Edge = "PAD", Dir = "s",      EdgeName = "双指", DirName = "画 S",   Group = "pad" },
+            // 三指固定手势（v1.1.0 原版）：拖动/捏合实时判定；绑了下面任一轨迹动作时，拖动让位给轨迹
+            new BindingDef { Key = "PAD.drag3",     Edge = "PAD", Dir = "drag3",     EdgeName = "三指", DirName = "拖动",      Group = "pad" },
+            new BindingDef { Key = "PAD.pinchin3",  Edge = "PAD", Dir = "pinchin3",  EdgeName = "三指", DirName = "向内捏合", Group = "pad" },
+            new BindingDef { Key = "PAD.pinchout3", Edge = "PAD", Dir = "pinchout3", EdgeName = "三指", DirName = "向外捏合", Group = "pad" },
             // 三指轨迹：与双指画手势各用各的槽位，同一形状可以绑不同动作
             new BindingDef { Key = "PAD.l3",      Edge = "PAD", Dir = "l3",      EdgeName = "三指", DirName = "画 L",   Group = "pad" },
             new BindingDef { Key = "PAD.x3",      Edge = "PAD", Dir = "x3",      EdgeName = "三指", DirName = "画 X",   Group = "pad" },
@@ -81,10 +85,11 @@ namespace EdgePad
             return null;
         }
 
-        /// <summary>三指轨迹槽位。系统三指手势仍会抢事件，设置这些动作时同样要提醒用户先关掉系统手势。</summary>
+        /// <summary>三指槽位（固定手势 + 轨迹）。系统三指手势仍会抢事件，设置这些动作时同样要提醒用户先关掉系统手势。</summary>
         public static bool IsThreeFinger(string key)
         {
-            return key == "PAD.l3" || key == "PAD.x3" || key == "PAD.circle3"
+            return key == "PAD.drag3" || key == "PAD.pinchin3" || key == "PAD.pinchout3"
+                || key == "PAD.l3" || key == "PAD.x3" || key == "PAD.circle3"
                 || key == "PAD.z3" || key == "PAD.s3";
         }
     }
@@ -252,6 +257,11 @@ namespace EdgePad
             s.Bindings["PAD.x"] = px;
             var pc = Actions.None(); pc.Enabled = false;
             s.Bindings["PAD.circle"] = pc;
+
+            // 三指固定手势：默认全部留空（开启前需关闭系统三指手势）
+            s.Bindings["PAD.drag3"] = Actions.None();
+            s.Bindings["PAD.pinchin3"] = Actions.None();
+            s.Bindings["PAD.pinchout3"] = Actions.None();
 
             // 三指轨迹：默认全部留空，避免和系统三指手势冲突时误动作
             s.Bindings["PAD.l3"] = Actions.None();

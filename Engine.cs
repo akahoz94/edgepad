@@ -56,9 +56,25 @@ namespace EdgePad
         private int _dragX0, _dragY0;
 
         // 三指轨迹手势：记三指质心的路径，抬手时按模板匹配，走 PAD.*3 独立绑定。
-        // 原来的三指拖动 / 捏合已删除——那套动作和系统三指手势冲突，且槽位太少。
+        // 三指手势 = v1.1.0 原版拖动/捏合（实时判定）+ 质心轨迹（抬手模板匹配），两者共存：
+        // 捏合与轨迹天然兼容；拖动与画形状物理互斥，绑了任一三指轨迹动作时拖动自动让位。
+        // 三指手势状态：拖动 / 向内捏合 / 向外捏合（v1.1.0 原版恢复）+ 质心轨迹（抬手按模板匹配）
         private bool _threeActive;
+        private bool _threeDragging;
+        private bool _threeDragLocked;
+        private bool _threeMouseDown;
+        private bool _threeFired;
+        private bool _threePinchFired;
+        private bool _threeStrokeInvalid;   // 捏合或拖动命中后，本次轨迹作废
         private long _threeStartMs;
+        private long _threeAtMs;
+        private long _lastThreeMs;
+        private double _threeSpread0, _threeC0x, _threeC0y, _threeMaxDrift;
+        private double _threeCx, _threeCy;
+        private IntPtr _threeHwnd;
+        private int _threeX0, _threeY0;
+        private const int ThreeArmMs = 70;
+        private const double ThreeTriggerDist = 0.06;
         private int _threeMaxX = 1800, _threeMaxY = 1275;
         private readonly List<double> _threeX = new List<double>();
         private readonly List<double> _threeY = new List<double>();
@@ -242,6 +258,7 @@ namespace EdgePad
             TryFirePendingDouble(Now());
             if (Now() - _lastSampleMs <= 80) return;
             if (_twoActive) FinishTwo(_lastSampleMs);
+            if (_threeDragging) EndThreeDrag();
             if (_threeActive) FinishThree(_lastSampleMs);
             if (_down) EndGesture(_lastSampleMs);
             if (_dragging) EndDrag();
@@ -319,6 +336,7 @@ namespace EdgePad
             {
                 if (_down || _fiveActive || _threeActive) Reset();
                 if (_dragging) EndDrag();
+                if (_threeDragging) CancelThreeDrag();
                 _fiveActive = false;
                 _threeActive = false;
                 _threeX.Clear(); _threeY.Clear();
@@ -335,6 +353,7 @@ namespace EdgePad
             {
                 if (_down) EndGesture(now);
                 EndDrag();
+                if (_threeDragging) CancelThreeDrag();
                 _fiveActive = false;
                 _threeActive = false;
                 _threeX.Clear(); _threeY.Clear();
@@ -346,7 +365,21 @@ namespace EdgePad
 
             // 双指/三指轨迹：手一离开就结算（必须放在 n==0 提前返回之前）
             if (_twoActive && n != 2) FinishTwo(now);
-            if (_threeActive && n != 3) FinishThree(now);
+
+            // 三指期间短暂丢指（掉到 1~2 指、<50ms）：保持序列不中断，轨迹和拖动都不收。
+            // 注意 n==3 是正常帧，必须继续往下走喂给 HandleThree。
+            if (_threeActive && n > 0 && n != 3 && n < 4 && now - _lastThreeMs <= 50)
+            {
+                return;
+            }
+
+            // 真抬手 / 丢指超窗 / 切到四指以上：先收拖动再结算轨迹。
+            // n==3 是正常帧，拖动和轨迹都继续。
+            if (n != 3)
+            {
+                if (_threeDragging) EndThreeDrag();
+                if (_threeActive) FinishThree(now);
+            }
 
             if (n == 0)
             {
@@ -356,6 +389,10 @@ namespace EdgePad
                 _fiveDragLocked = false;
                 _pinchFired = false;
                 _fiveAtMs = 0;
+                _threeDragLocked = false;
+                _threeAtMs = 0;
+                _threeFired = false;
+                _threePinchFired = false;
                 if (_multi) { _multi = false; Trace?.Invoke("多指结束，恢复边缘判定"); }
                 return;
             }
@@ -363,6 +400,11 @@ namespace EdgePad
             // 五指手势（拖动 / 捏合）：不属于边缘手势，单独处理
             if (n >= 5)
             {
+                if (_threeDragging) CancelThreeDrag();
+                _threeActive = false;
+                _threeDragLocked = false;
+                _threeFired = false;
+                _threePinchFired = false;
                 _lastFiveMs = now;
                 HandleFive(contacts, maxX, maxY);
                 return;
@@ -662,38 +704,214 @@ namespace EdgePad
             else Target.Move(_dragHwnd, _dragX0 + mdx, _dragY0 + mdy);
         }
 
-        /// <summary>三指轨迹：记三指质心的路径。抬手时用 StrokeMatcher 匹配模板，走 PAD.*3 独立绑定。</summary>
-        private void HandleThree(List<Contact> contacts, int maxX, int maxY, long now)
+        /// <summary>
+        /// 三指手势融合版：v1.1.0 原版的拖动/捏合（实时判定）+ 三指质心轨迹（抬手按 StrokeMatcher 匹配）。
+        /// 共存规则：捏合（形变主导）与轨迹天然兼容，命中后本次轨迹作废；
+        /// 拖动（质心平移实时接管窗口/鼠标）与画形状物理互斥，只在没绑任何三指轨迹时激活
+        /// （绑定仲裁：绑了 PAD.*3 / stroke3.* 任一动作，三指移动就只走轨迹+捏合）。
+        /// </summary>
+        private void HandleThree(List<Contact> contacts, int maxX, int maxY, long nowMs)
         {
-            if (contacts.Count < 3) return;
-            double cx = 0, cy = 0;
-            for (int i = 0; i < 3; i++)
+            int n = contacts.Count;
+            if (n < 3) return;
+            _lastThreeMs = nowMs;
+
+            // 质心：设备坐标（轨迹用）+ 归一化（捏合/拖动判定用）
+            double cx = 0, cy = 0, cxN = 0, cyN = 0;
+            for (int i = 0; i < n; i++)
             {
                 cx += contacts[i].X;
                 cy += contacts[i].Y;
+                cxN += contacts[i].X / Math.Max(1, maxX);
+                cyN += contacts[i].Y / Math.Max(1, maxY);
             }
-            cx /= 3;
-            cy /= 3;
+            cx /= n; cy /= n;
+            cxN /= n; cyN /= n;
+
+            double spread = 0;
+            foreach (var c in contacts)
+            {
+                double sdx = c.X / Math.Max(1, maxX) - cxN;
+                double sdy = c.Y / Math.Max(1, maxY) - cyN;
+                spread += Math.Sqrt(sdx * sdx + sdy * sdy);
+            }
+            spread /= n;
 
             if (!_threeActive)
             {
                 _threeActive = true;
-                _threeStartMs = now;
+                _threeStartMs = nowMs;
+                _threeAtMs = nowMs;
                 _threeMaxX = maxX;
                 _threeMaxY = maxY;
                 _threeX.Clear();
                 _threeY.Clear();
+                _threeDragLocked = false;
+                _threeSpread0 = spread;
+                _threeC0x = cxN;
+                _threeC0y = cyN;
+                _threeMaxDrift = 0;
+                _threeCx = cxN;
+                _threeCy = cyN;
+                _threePinchFired = false;
+                _threeFired = false;
+                _threeStrokeInvalid = false;
+                if (_armed) Reset();
+                _multi = true;
+                Trace?.Invoke("三指：起手 间距=" + spread.ToString("0.000"));
+                return;
             }
-            if (_threeX.Count >= 400) return;
-            _threeX.Add(cx);
-            _threeY.Add(cy);
+
+            // 轨迹记录（设备坐标；捏合/拖动命中后作废，不再记录）
+            if (!_threeStrokeInvalid && _threeX.Count < 400)
+            {
+                _threeX.Add(cx);
+                _threeY.Add(cy);
+            }
+
+            double ratio = _threeSpread0 > MinSpread ? spread / _threeSpread0 : 1.0;
+            double spreadDelta = Math.Abs(spread - _threeSpread0);
+            double drift = Math.Max(Math.Abs(cxN - _threeC0x), Math.Abs(cyN - _threeC0y));
+            if (drift > _threeMaxDrift) _threeMaxDrift = drift;
+
+            // 一旦进入实际平移拖动（质心偏移超限或拖动后产生位移），全程锁定为拖动，禁止再触发捏合
+            if (_threeMaxDrift >= PinchMaxDrift
+                || (_threeDragging && Math.Max(Math.Abs(cxN - _threeCx), Math.Abs(cyN - _threeCy)) >= DragLockDrift))
+                _threeDragLocked = true;
+
+            // 三指捏合 = 未进入拖动锁定 + 间距绝对/相对变化都够大 + 捏合形变主导质心平移
+            if (!_threePinchFired && !_threeDragLocked && _threeSpread0 > MinSpread
+                && _threeMaxDrift < PinchMaxDrift
+                && spreadDelta >= MinPinchDelta
+                && drift <= spreadDelta * 0.9)
+            {
+                if (ratio <= PinchInRatio && HasAction("PAD.pinchin3"))
+                {
+                    FireThreePinch("PAD.pinchin3", "向内", ratio);
+                    return;
+                }
+                if (ratio >= PinchOutRatio && HasAction("PAD.pinchout3"))
+                {
+                    FireThreePinch("PAD.pinchout3", "向外", ratio);
+                    return;
+                }
+            }
+            if (_threePinchFired) return;
+
+            // 拖动：只在没绑任何三指轨迹时激活（绑定仲裁，避免与画形状物理冲突）
+            var spec = S.Get("PAD.drag3");
+            bool dragArmed = spec != null && spec.Enabled && spec.Kind != "none" && !HasAnyThreeStroke();
+            if (!dragArmed) return;
+
+            if (!_threeDragging && !_threeFired && nowMs - _threeAtMs < ThreeArmMs) return;
+
+            if (spec.Kind == "windowdrag")
+            {
+                if (!_threeDragging)
+                {
+                    Reset();
+                    IntPtr h;
+                    int wx, wy;
+                    if (!Target.TryCapture(out h, out wx, out wy))
+                    {
+                        _multi = true;
+                        _threeFired = true;
+                        _threeStrokeInvalid = true;
+                        Trace?.Invoke("三指拖动：光标下没有可拖动窗口");
+                        return;
+                    }
+                    _threeDragging = true;
+                    _threeMouseDown = false;
+                    _threeStrokeInvalid = true;
+                    _threeHwnd = h;
+                    _threeX0 = wx;
+                    _threeY0 = wy;
+                    _threeCx = cxN;
+                    _threeCy = cyN;
+                    if (S.FreezeCursor) Freeze();
+                    string title = SystemWindowTarget.TitleOf(h);
+                    Notify?.Invoke("三指拖动：" + title);
+                    Trace?.Invoke("三指拖动开始 窗口=" + title + " 起点=(" + wx + "," + wy + ")");
+                    return;
+                }
+
+                int mdx = (int)Math.Round((cxN - _threeCx) * Target.ScreenWidth * S.DragGain);
+                int mdy = (int)Math.Round((cyN - _threeCy) * Target.ScreenHeight * S.DragGain);
+                Target.Move(_threeHwnd, _threeX0 + mdx, _threeY0 + mdy);
+                return;
+            }
+
+            if (spec.Kind == "mousedrag")
+            {
+                if (!_threeDragging)
+                {
+                    Reset();
+                    int mx, my;
+                    if (!Target.TryGetCursor(out mx, out my)) return;
+                    _threeDragging = true;
+                    _threeMouseDown = true;
+                    _threeStrokeInvalid = true;
+                    _threeHwnd = IntPtr.Zero;
+                    _threeX0 = mx;
+                    _threeY0 = my;
+                    _threeCx = cxN;
+                    _threeCy = cyN;
+                    Target.MouseDown();
+                    Notify?.Invoke("三指左键拖拽");
+                    Trace?.Invoke("三指左键拖拽开始 起点=(" + mx + "," + my + ")");
+                    return;
+                }
+
+                int mdx = (int)Math.Round((cxN - _threeCx) * Target.ScreenWidth * S.DragGain);
+                int mdy = (int)Math.Round((cyN - _threeCy) * Target.ScreenHeight * S.DragGain);
+                Target.MouseMoveTo(_threeX0 + mdx, _threeY0 + mdy);
+                return;
+            }
+
+            // 其它动作（快捷键/命令/系统动作等）：三指拖动超过一定距离触发一次
+            if (_threeFired) return;
+            double dx = cxN - _threeCx;
+            double dy = cyN - _threeCy;
+            if (Math.Sqrt(dx * dx + dy * dy) < ThreeTriggerDist) return;
+            _threeFired = true;
+            _threeStrokeInvalid = true;
+            Trace?.Invoke("三指拖动触发 " + spec.Display);
+            Fire("PAD.drag3");
         }
 
-        /// <summary>三指抬起：判定轨迹并触发对应动作（PAD.l3 / x3 / circle3 / z3 / s3，自录模板用 stroke3.*）。</summary>
+        /// <summary>有没有绑任何三指轨迹动作（内置五形状槽位或自录模板槽位）。有的话三指移动优先走轨迹，不进拖动。</summary>
+        private bool HasAnyThreeStroke()
+        {
+            string[] keys = { "PAD.l3", "PAD.x3", "PAD.circle3", "PAD.z3", "PAD.s3" };
+            foreach (var k in keys)
+            {
+                var a = S.Get(k);
+                if (a != null && a.Enabled && a.Kind != "none") return true;
+            }
+            if (S.StrokeTemplates != null)
+            {
+                foreach (var t in S.StrokeTemplates)
+                {
+                    var a = S.Get("stroke3." + t.Id);
+                    if (a != null && a.Enabled && a.Kind != "none") return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>三指抬起：判定轨迹并触发对应动作（PAD.l3 / x3 / circle3 / z3 / s3，自录模板用 stroke3.*）。
+        /// 拖动/捏合命中后轨迹已作废，直接收尾。</summary>
         private void FinishThree(long now)
         {
             if (!_threeActive) return;
             _threeActive = false;
+
+            if (_threeDragging || _threeStrokeInvalid || _threePinchFired || _threeFired)
+            {
+                _threeX.Clear();
+                _threeY.Clear();
+                return;
+            }
 
             int n = _threeX.Count;
             long dur = now - _threeStartMs;
@@ -733,6 +951,55 @@ namespace EdgePad
         }
 
         private long _lastThreeTraceMs;
+
+        private void FireThreePinch(string key, string name, double ratio)
+        {
+            _threePinchFired = true;
+            _threeStrokeInvalid = true;
+            CancelThreeDrag();
+            Trace?.Invoke("三指" + name + "捏合 间距比=" + ratio.ToString("0.00"));
+            Notify?.Invoke("三指" + name + "捏合");
+            Fire(key);
+        }
+
+        private void CancelThreeDrag()
+        {
+            if (!_threeDragging) return;
+            _threeDragging = false;
+            if (_threeMouseDown) { _threeMouseDown = false; Target.MouseUp(); }
+            _threeHwnd = IntPtr.Zero;
+            ReleaseFreeze();
+            Trace?.Invoke("三指拖动取消");
+        }
+
+        public void EndThreeDrag()
+        {
+            if (!_threeDragging) return;
+            _threeDragging = false;
+            if (_threeMouseDown)
+            {
+                _threeMouseDown = false;
+                Target.MouseUp();
+                Trace?.Invoke("三指左键拖拽结束");
+                return;
+            }
+            ReleaseFreeze();
+
+            if (S.SnapEdges && _threeHwnd != IntPtr.Zero)
+            {
+                SnapZone zone = Target.EvaluateSnap(_threeHwnd);
+                if (zone != SnapZone.None)
+                {
+                    Target.ApplySnap(_threeHwnd, zone);
+                    string name = SystemWindowTarget.ZoneName(zone);
+                    Notify?.Invoke("吸附：" + name);
+                    Trace?.Invoke("吸附 " + name);
+                }
+            }
+
+            _threeHwnd = IntPtr.Zero;
+            Trace?.Invoke("三指拖动结束");
+        }
 
         private void FirePinch(string key, string name, double ratio)
         {
@@ -1123,6 +1390,7 @@ namespace EdgePad
         public void Shutdown()
         {
             EndDrag();
+            if (_threeDragging) EndThreeDrag();
             if (_threeActive) FinishThree(Now());
             Reset();
         }

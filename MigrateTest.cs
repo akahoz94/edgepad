@@ -99,8 +99,10 @@ namespace EdgePad
             Check(sb, "默认 右下角三击=未设置", se.Get("BR.tap3").Kind == "none", ref pass, ref fail);
             Check(sb, "默认 右边缘双击=鼠标中键",
                 se.Get("R.tap2").Kind == "mouse" && se.Get("R.tap2").Value == "middle", ref pass, ref fail);
-            Check(sb, "默认 双指画 X 停用 / 三指画手势留空 / 五指启用",
-                !se.Get("PAD.x").Enabled && se.Get("PAD.l3").Kind == "none" && se.Get("PAD.drag").Enabled, ref pass, ref fail);
+            Check(sb, "默认 双指画 X 停用 / 三指手势与轨迹留空 / 五指启用",
+                !se.Get("PAD.x").Enabled && se.Get("PAD.l3").Kind == "none"
+                && se.Get("PAD.drag3").Kind == "none" && se.Get("PAD.pinchin3").Kind == "none"
+                && se.Get("PAD.pinchout3").Kind == "none" && se.Get("PAD.drag").Enabled, ref pass, ref fail);
 
             // F 绑定表分组齐全
             int swipe = 0, tap = 0, pad = 0, corners = 0;
@@ -111,9 +113,9 @@ namespace EdgePad
                 else if (def.Group == "pad") pad++;
                 if (def.Edge == "TL" || def.Edge == "TR" || def.Edge == "BL" || def.Edge == "BR") corners++;
             }
-            // 全板 13 个槽位：五指 3 + 双指画手势 5（L/X/圈/Z/S）+ 三指画手势 5（独立绑定）。
-            // 三角 / 方框 / 三指拖动捏合已删除。
-            Check(sb, "滑动 8 项 / 点击 12 项 / 全板 13 项", swipe == 8 && tap == 12 && pad == 13,
+            // 全板 16 个槽位：五指 3 + 双指画手势 5 + 三指固定手势 3（拖动/捏合，v1.1.0 原版）
+            // + 三指画手势 5（独立绑定）。三角 / 方框已删除。
+            Check(sb, "滑动 8 项 / 点击 12 项 / 全板 16 项", swipe == 8 && tap == 12 && pad == 16,
                   ref pass, ref fail);
             Check(sb, "四个角落共 8 个动作", corners == 8, ref pass, ref fail);
 
