@@ -55,21 +55,13 @@ namespace EdgePad
         private double _dragCx, _dragCy;
         private int _dragX0, _dragY0;
 
-        // 三指手势状态（拖动 / 向内捏合 / 向外捏合）
+        // 三指轨迹手势：记三指质心的路径，抬手时按模板匹配，走 PAD.*3 独立绑定。
+        // 原来的三指拖动 / 捏合已删除——那套动作和系统三指手势冲突，且槽位太少。
         private bool _threeActive;
-        private bool _threeDragging;
-        private bool _threeDragLocked;
-        private bool _threeMouseDown;
-        private bool _threeFired;
-        private bool _threePinchFired;
-        private long _threeAtMs;
-        private long _lastThreeMs;
-        private double _threeSpread0, _threeC0x, _threeC0y, _threeMaxDrift;
-        private double _threeCx, _threeCy;
-        private IntPtr _threeHwnd;
-        private int _threeX0, _threeY0;
-        private const int ThreeArmMs = 70;
-        private const double ThreeTriggerDist = 0.06;
+        private long _threeStartMs;
+        private int _threeMaxX = 1800, _threeMaxY = 1275;
+        private readonly List<double> _threeX = new List<double>();
+        private readonly List<double> _threeY = new List<double>();
 
         private sealed class PalmTrack
         {
@@ -250,15 +242,11 @@ namespace EdgePad
             TryFirePendingDouble(Now());
             if (Now() - _lastSampleMs <= 80) return;
             if (_twoActive) FinishTwo(_lastSampleMs);
+            if (_threeActive) FinishThree(_lastSampleMs);
             if (_down) EndGesture(_lastSampleMs);
             if (_dragging) EndDrag();
-            if (_threeDragging) EndThreeDrag();
             _fiveActive = false;
             _fiveDragLocked = false;
-            _threeActive = false;
-            _threeDragLocked = false;
-            _threeFired = false;
-            _threePinchFired = false;
             if (_multi) { _multi = false; Trace?.Invoke("多指结束（无报文），恢复边缘判定"); }
         }
 
@@ -321,14 +309,19 @@ namespace EdgePad
         {
             long now = Now();
 
+            // 先把本帧触点数交给点击音判定（0 = 手已离开）。与后面要不要做手势无关：
+            // 点按是系统驱动合成成鼠标点击的，只有在钩子里认出「一次真实轻点」才发声，
+            // 手指一直搭在板上或纯鼠标点击都不响。空帧必须也传，否则看不到「抬手」。
+            ClickSound.OnTouchFrame(now, contacts == null ? 0 : contacts.Count);
+
             // 打字期间整体暂停：全板都可能被手掌碰到，此时不接受任何新手势
             if (S.TypingGuard && S.TypingPauseAll && now - _lastKeyMs < S.TypingQuietMs)
             {
                 if (_down || _fiveActive || _threeActive) Reset();
                 if (_dragging) EndDrag();
-                if (_threeDragging) EndThreeDrag();
                 _fiveActive = false;
                 _threeActive = false;
+                _threeX.Clear(); _threeY.Clear();
                 return;
             }
 
@@ -342,32 +335,27 @@ namespace EdgePad
             {
                 if (_down) EndGesture(now);
                 EndDrag();
-                EndThreeDrag();
                 _fiveActive = false;
                 _threeActive = false;
+                _threeX.Clear(); _threeY.Clear();
                 return;
             }
 
             if (_down && now - _lastSampleMs > 80) EndGesture(_lastSampleMs);
             _lastSampleMs = now;
 
-            // 双指轨迹：手一离开两根指头就结算（必须放在 n==0 提前返回之前）
+            // 双指/三指轨迹：手一离开就结算（必须放在 n==0 提前返回之前）
             if (_twoActive && n != 2) FinishTwo(now);
+            if (_threeActive && n != 3) FinishThree(now);
 
             if (n == 0)
             {
                 if (_down) EndGesture(now);          // EndGesture 内部 Reset 会清 _multi
                 EndDrag();
-                EndThreeDrag();
                 _fiveActive = false;
                 _fiveDragLocked = false;
                 _pinchFired = false;
                 _fiveAtMs = 0;
-                _threeActive = false;
-                _threeDragLocked = false;
-                _threeAtMs = 0;
-                _threeFired = false;
-                _threePinchFired = false;
                 if (_multi) { _multi = false; Trace?.Invoke("多指结束，恢复边缘判定"); }
                 return;
             }
@@ -375,11 +363,6 @@ namespace EdgePad
             // 五指手势（拖动 / 捏合）：不属于边缘手势，单独处理
             if (n >= 5)
             {
-                if (_threeDragging) CancelThreeDrag();
-                _threeActive = false;
-                _threeDragLocked = false;
-                _threeFired = false;
-                _threePinchFired = false;
                 _lastFiveMs = now;
                 HandleFive(contacts, maxX, maxY);
                 return;
@@ -398,27 +381,8 @@ namespace EdgePad
             _fiveAtMs = 0;
             if (_dragging) EndDrag();
 
-            // 三指手势（拖动 / 向内捏合 / 向外捏合；需用户关闭系统三指手势避免冲突）
-            bool hasThree = HasAction("PAD.drag3") || HasAction("PAD.pinchin3") || HasAction("PAD.pinchout3");
-            if (n == 3 && ccEff == 3 && hasThree)
-            {
-                _lastThreeMs = now;
-                HandleThree(contacts, maxX, maxY, now);
-                return;
-            }
-
-            // 三指期间短暂丢指（<50ms 且未切到四指以上）：保持序列不中断
-            if ((_threeActive || _threeDragging) && n < 4 && now - _lastThreeMs <= 50)
-            {
-                return;
-            }
-
-            if (_threeDragging) EndThreeDrag();
-            _threeActive = false;
-            _threeDragLocked = false;
-            _threeAtMs = 0;
-            _threeFired = false;
-            _threePinchFired = false;
+            // 三指轨迹：记三指质心的路径，抬手时按模板匹配（PAD.*3 独立槽位）
+            if (n == 3 && ccEff == 3) HandleThree(contacts, maxX, maxY, now);
 
             // 两指一起画 L / X / 圈：先记轨迹
             if (n == 2 && ccEff == 2) HandleTwo(contacts, maxX, maxY, now);
@@ -532,19 +496,50 @@ namespace EdgePad
             bool pinchy = _twoSep0 > 1 && (_twoSepMax - _twoSepMin) / _twoSep0 > 0.6;
             var kind = pinchy ? Patterns.Kind.None : Patterns.Classify(_twoX, _twoY, _twoMaxX, _twoMaxY);
 
+            // 模板匹配：内置 10 种形状 + 用户自录的模板。
+            // 原来那套几何判定（L / X / 圈）保留做兜底，老配置不会因为打分阈值变动而突然失效。
+            StrokeMatch sm = null;
+            if (S.StrokeEnabled && !pinchy)
+            {
+                var templates = new List<StrokeTemplate>(StrokeMatcher.BuiltIn());
+                if (S.StrokeTemplates != null) templates.AddRange(S.StrokeTemplates);
+                sm = StrokeMatcher.Match(_twoX, _twoY, _twoMaxX, _twoMaxY,
+                                         templates, S.StrokeMinScore, S.StrokeMinGap);
+            }
+
+            string label = sm != null && sm.Template != null ? "画 " + sm.Template.Name : KindName(kind);
+
             // 普通双指滚动每划一次就是一条“未识别”，日志会被刷满：未识别的限流到 2 秒一条
-            bool log = kind != Patterns.Kind.None || now - _lastTwoTraceMs >= 2000;
-            if (log && kind == Patterns.Kind.None) _lastTwoTraceMs = now;
+            bool log = label != "未识别" || now - _lastTwoTraceMs >= 2000;
+            if (log && label == "未识别") _lastTwoTraceMs = now;
             if (log)
                 Trace?.Invoke("双指轨迹：点 " + n + " 时长 " + dur + "ms 间距变化 "
                               + (_twoSep0 > 1 ? ((_twoSepMax - _twoSepMin) / _twoSep0).ToString("0.00") : "?")
-                              + " → " + KindName(kind));
+                              + " → " + label
+                              + (sm != null && sm.Template != null
+                                 ? "（模板 " + sm.Score.ToString("0.0") + " 次优差 " + sm.Gap.ToString("0.0") + "）" : ""));
             _twoX.Clear();
             _twoY.Clear();
+
+            if (sm != null && sm.Template != null)
+            {
+                var t = sm.Template;
+                Notify?.Invoke(label);
+                if (t.Action != null && t.Action.Kind != "none") Run(t.Action);
+                else Fire(StrokeKey(t.Id));
+                return;
+            }
 
             if (kind == Patterns.Kind.None) return;
             Notify?.Invoke("双指" + KindName(kind));
             Fire(kind == Patterns.Kind.L ? "PAD.l" : kind == Patterns.Kind.X ? "PAD.x" : "PAD.circle");
+        }
+
+        /// <summary>模板 id → 配置槽位。内置形状沿用原来的 PAD.*，自录模板用 stroke.*。</summary>
+        internal static string StrokeKey(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            return id.StartsWith("user.", StringComparison.Ordinal) ? "stroke." + id : "PAD." + id;
         }
 
         private static string KindName(Patterns.Kind k)
@@ -667,193 +662,77 @@ namespace EdgePad
             else Target.Move(_dragHwnd, _dragX0 + mdx, _dragY0 + mdy);
         }
 
-        private void HandleThree(List<Contact> contacts, int maxX, int maxY, long nowMs)
+        /// <summary>三指轨迹：记三指质心的路径。抬手时用 StrokeMatcher 匹配模板，走 PAD.*3 独立绑定。</summary>
+        private void HandleThree(List<Contact> contacts, int maxX, int maxY, long now)
         {
-            int n = contacts.Count;
+            if (contacts.Count < 3) return;
             double cx = 0, cy = 0;
-            foreach (var c in contacts) { cx += c.X / Math.Max(1, maxX); cy += c.Y / Math.Max(1, maxY); }
-            cx /= n;
-            cy /= n;
-
-            double spread = 0;
-            foreach (var c in contacts)
+            for (int i = 0; i < 3; i++)
             {
-                double sdx = c.X / Math.Max(1, maxX) - cx;
-                double sdy = c.Y / Math.Max(1, maxY) - cy;
-                spread += Math.Sqrt(sdx * sdx + sdy * sdy);
+                cx += contacts[i].X;
+                cy += contacts[i].Y;
             }
-            spread /= n;
+            cx /= 3;
+            cy /= 3;
 
             if (!_threeActive)
             {
                 _threeActive = true;
-                _threeDragLocked = false;
-                _threeAtMs = nowMs;
-                _threeSpread0 = spread;
-                _threeC0x = cx;
-                _threeC0y = cy;
-                _threeMaxDrift = 0;
-                _threeCx = cx;
-                _threeCy = cy;
-                _threePinchFired = false;
-                _threeFired = false;
-                if (_armed) Reset();
-                _multi = true;
-                Trace?.Invoke("三指：起手 间距=" + spread.ToString("0.000"));
-                return;
+                _threeStartMs = now;
+                _threeMaxX = maxX;
+                _threeMaxY = maxY;
+                _threeX.Clear();
+                _threeY.Clear();
             }
-
-            double ratio = _threeSpread0 > MinSpread ? spread / _threeSpread0 : 1.0;
-            double spreadDelta = Math.Abs(spread - _threeSpread0);
-            double drift = Math.Max(Math.Abs(cx - _threeC0x), Math.Abs(cy - _threeC0y));
-            if (drift > _threeMaxDrift) _threeMaxDrift = drift;
-
-            // 一旦进入实际平移拖动（质心偏移超限或拖动后产生位移），全程锁定为拖动，禁止再触发捏合
-            if (_threeMaxDrift >= PinchMaxDrift
-                || (_threeDragging && Math.Max(Math.Abs(cx - _threeCx), Math.Abs(cy - _threeCy)) >= DragLockDrift))
-                _threeDragLocked = true;
-
-            // 三指捏合 = 未进入拖动锁定 + 间距绝对/相对变化都够大 + 捏合形变主导质心平移
-            if (!_threePinchFired && !_threeDragLocked && _threeSpread0 > MinSpread
-                && _threeMaxDrift < PinchMaxDrift
-                && spreadDelta >= MinPinchDelta
-                && drift <= spreadDelta * 0.9)
-            {
-                if (ratio <= PinchInRatio && HasAction("PAD.pinchin3"))
-                {
-                    FireThreePinch("PAD.pinchin3", "向内", ratio);
-                    return;
-                }
-                if (ratio >= PinchOutRatio && HasAction("PAD.pinchout3"))
-                {
-                    FireThreePinch("PAD.pinchout3", "向外", ratio);
-                    return;
-                }
-            }
-            if (_threePinchFired) return;
-
-            var spec = S.Get("PAD.drag3");
-            if (spec == null || !spec.Enabled || spec.Kind == "none") return;
-
-            if (!_threeDragging && !_threeFired && nowMs - _threeAtMs < ThreeArmMs) return;
-
-            if (spec.Kind == "windowdrag")
-            {
-                if (!_threeDragging)
-                {
-                    Reset();
-                    IntPtr h;
-                    int wx, wy;
-                    if (!Target.TryCapture(out h, out wx, out wy))
-                    {
-                        _multi = true;
-                        _threeFired = true;
-                        Trace?.Invoke("三指拖动：光标下没有可拖动窗口");
-                        return;
-                    }
-                    _threeDragging = true;
-                    _threeMouseDown = false;
-                    _threeHwnd = h;
-                    _threeX0 = wx;
-                    _threeY0 = wy;
-                    _threeCx = cx;
-                    _threeCy = cy;
-                    if (S.FreezeCursor) Freeze();
-                    string title = SystemWindowTarget.TitleOf(h);
-                    Notify?.Invoke("三指拖动：" + title);
-                    Trace?.Invoke("三指拖动开始 窗口=" + title + " 起点=(" + wx + "," + wy + ")");
-                    return;
-                }
-
-                int mdx = (int)Math.Round((cx - _threeCx) * Target.ScreenWidth * S.DragGain);
-                int mdy = (int)Math.Round((cy - _threeCy) * Target.ScreenHeight * S.DragGain);
-                Target.Move(_threeHwnd, _threeX0 + mdx, _threeY0 + mdy);
-                return;
-            }
-
-            if (spec.Kind == "mousedrag")
-            {
-                if (!_threeDragging)
-                {
-                    Reset();
-                    int mx, my;
-                    if (!Target.TryGetCursor(out mx, out my)) return;
-                    _threeDragging = true;
-                    _threeMouseDown = true;
-                    _threeHwnd = IntPtr.Zero;
-                    _threeX0 = mx;
-                    _threeY0 = my;
-                    _threeCx = cx;
-                    _threeCy = cy;
-                    Target.MouseDown();
-                    Notify?.Invoke("三指左键拖拽");
-                    Trace?.Invoke("三指左键拖拽开始 起点=(" + mx + "," + my + ")");
-                    return;
-                }
-
-                int mdx = (int)Math.Round((cx - _threeCx) * Target.ScreenWidth * S.DragGain);
-                int mdy = (int)Math.Round((cy - _threeCy) * Target.ScreenHeight * S.DragGain);
-                Target.MouseMoveTo(_threeX0 + mdx, _threeY0 + mdy);
-                return;
-            }
-
-            // 其它动作（快捷键/命令/系统动作等）：三指拖动超过一定距离触发一次
-            if (_threeFired) return;
-            double dx = cx - _threeCx;
-            double dy = cy - _threeCy;
-            if (Math.Sqrt(dx * dx + dy * dy) < ThreeTriggerDist) return;
-            _threeFired = true;
-            Trace?.Invoke("三指拖动触发 " + spec.Display);
-            Fire("PAD.drag3");
+            if (_threeX.Count >= 400) return;
+            _threeX.Add(cx);
+            _threeY.Add(cy);
         }
 
-        private void FireThreePinch(string key, string name, double ratio)
+        /// <summary>三指抬起：判定轨迹并触发对应动作（PAD.l3 / x3 / circle3 / z3 / s3，自录模板用 stroke3.*）。</summary>
+        private void FinishThree(long now)
         {
-            _threePinchFired = true;
-            CancelThreeDrag();
-            Trace?.Invoke("三指" + name + "捏合 间距比=" + ratio.ToString("0.00"));
-            Notify?.Invoke("三指" + name + "捏合");
-            Fire(key);
-        }
+            if (!_threeActive) return;
+            _threeActive = false;
 
-        private void CancelThreeDrag()
-        {
-            if (!_threeDragging) return;
-            _threeDragging = false;
-            if (_threeMouseDown) { _threeMouseDown = false; Target.MouseUp(); }
-            _threeHwnd = IntPtr.Zero;
-            ReleaseFreeze();
-            Trace?.Invoke("三指拖动取消");
-        }
+            int n = _threeX.Count;
+            long dur = now - _threeStartMs;
+            if (n < 10) { _threeX.Clear(); _threeY.Clear(); return; }
 
-        public void EndThreeDrag()
-        {
-            if (!_threeDragging) return;
-            _threeDragging = false;
-            if (_threeMouseDown)
+            StrokeMatch sm = null;
+            if (S.StrokeEnabled)
             {
-                _threeMouseDown = false;
-                Target.MouseUp();
-                Trace?.Invoke("三指左键拖拽结束");
-                return;
-            }
-            ReleaseFreeze();
-
-            if (S.SnapEdges && _threeHwnd != IntPtr.Zero)
-            {
-                SnapZone zone = Target.EvaluateSnap(_threeHwnd);
-                if (zone != SnapZone.None)
-                {
-                    Target.ApplySnap(_threeHwnd, zone);
-                    string name = SystemWindowTarget.ZoneName(zone);
-                    Notify?.Invoke("吸附：" + name);
-                    Trace?.Invoke("吸附 " + name);
-                }
+                var templates = new List<StrokeTemplate>(StrokeMatcher.BuiltIn());
+                if (S.StrokeTemplates != null) templates.AddRange(S.StrokeTemplates);
+                sm = StrokeMatcher.Match(_threeX, _threeY, _threeMaxX, _threeMaxY,
+                                         templates, S.StrokeMinScore, S.StrokeMinGap);
             }
 
-            _threeHwnd = IntPtr.Zero;
-            Trace?.Invoke("三指拖动结束");
+            string label = sm != null && sm.Template != null ? "画 " + sm.Template.Name : "未识别";
+            bool log = label != "未识别" || now - _lastThreeTraceMs >= 2000;
+            if (log && label == "未识别") _lastThreeTraceMs = now;
+            if (log)
+                Trace?.Invoke("三指轨迹：点 " + n + " 时长 " + dur + "ms → " + label
+                              + (sm != null && sm.Template != null
+                                 ? "（模板 " + sm.Score.ToString("0.0") + " 次优差 " + sm.Gap.ToString("0.0") + "）" : ""));
+            _threeX.Clear();
+            _threeY.Clear();
+
+            if (sm == null || sm.Template == null) return;
+            var t = sm.Template;
+            Notify?.Invoke("三指" + label);
+            if (t.Action != null && t.Action.Kind != "none") Run(t.Action);
+            else Fire(StrokeKey3(t.Id));
         }
+
+        /// <summary>三指模板 id → 配置槽位。内置形状用 PAD.*3，自录模板用 stroke3.user.*。</summary>
+        internal static string StrokeKey3(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            return id.StartsWith("user.", StringComparison.Ordinal) ? "stroke3." + id : "PAD." + id + "3";
+        }
+
+        private long _lastThreeTraceMs;
 
         private void FirePinch(string key, string name, double ratio)
         {
@@ -1004,7 +883,9 @@ namespace EdgePad
             if (!spec.Enabled) { if (!quiet) Trace?.Invoke("动作 " + key + " 已停用，忽略"); return; }
             _fires++;
             Fired?.Invoke(key, spec);
-            if (DryRun) return;
+            if (DryRun) return;                 // 自检不回放声音
+            // 动作本身不发声：滑动、调节、媒体键这些都不该有声音。
+            // 只有真实的鼠标点击（单击 / 双击 / 右键）才响，判据在 ClickSound 里。
 
             if (spec.Kind == "syslock")
             {
@@ -1123,8 +1004,16 @@ namespace EdgePad
                 catch { return false; }
             }
             if (spec.Kind == "none" || string.IsNullOrEmpty(spec.Value)) return false;
+            if (spec.Kind == "mouse") return MouseAction.Click(spec.Value);
             if (spec.Kind == "keys") return KeySender.SendChord(spec.Value);
-            if (spec.Kind == "scroll") return Wheel(spec.Value == "up" ? 1 : -1);
+            if (spec.Kind == "scroll")
+            {
+                if (spec.Value == "up") return Wheel(1);
+                if (spec.Value == "down") return Wheel(-1);
+                if (spec.Value == "left") return WheelH(-1);
+                if (spec.Value == "right") return WheelH(1);
+                return false;
+            }
             if (spec.Kind == "brightness")
             {
                 Brightness.Adjust(spec.Value == "up" ? 1 : -1);
@@ -1150,6 +1039,14 @@ namespace EdgePad
             return true;
         }
 
+        /// <summary>横向滚一格（MOUSEEVENTF_HWHEEL）。很多程序把 Shift+滚轮 也映射成横向，但发原生 HWHEEL 更可靠。</summary>
+        public static bool WheelH(int notches)
+        {
+            if (notches == 0) return false;
+            Injector.Post(MakeWheelH(notches));
+            return true;
+        }
+
         /// <summary>同步发一格：只给测量用，正常路径不要调用。</summary>
         public static bool WheelNow(int notches)
         {
@@ -1163,6 +1060,15 @@ namespace EdgePad
             var arr = new Native.INPUT[1];
             arr[0].type = 0;                                  // INPUT_MOUSE
             arr[0].u.mi.dwFlags = 0x0800;                     // MOUSEEVENTF_WHEEL
+            arr[0].u.mi.mouseData = unchecked((uint)(120 * notches));
+            return arr;
+        }
+
+        private static Native.INPUT[] MakeWheelH(int notches)
+        {
+            var arr = new Native.INPUT[1];
+            arr[0].type = 0;
+            arr[0].u.mi.dwFlags = 0x1000;                     // MOUSEEVENTF_HWHEEL
             arr[0].u.mi.mouseData = unchecked((uint)(120 * notches));
             return arr;
         }
@@ -1217,70 +1123,17 @@ namespace EdgePad
         public void Shutdown()
         {
             EndDrag();
-            EndThreeDrag();
+            if (_threeActive) FinishThree(Now());
             Reset();
         }
     }
 
     public static class KeySender
     {
-        private static readonly Dictionary<string, ushort> Map = Build();
-
-        private static Dictionary<string, ushort> Build()
-        {
-            var m = new Dictionary<string, ushort>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < 26; i++) m[((char)('A' + i)).ToString()] = (ushort)(0x41 + i);
-            for (int i = 0; i < 10; i++) m[((char)('0' + i)).ToString()] = (ushort)(0x30 + i);
-            m["Ctrl"] = 0xA2; m["Control"] = 0xA2;
-            m["Shift"] = 0xA0;
-            m["Alt"] = 0xA4;
-            m["Win"] = 0x5B; m["Windows"] = 0x5B;
-            m["Tab"] = 0x09; m["Enter"] = 0x0D; m["Esc"] = 0x1B; m["Escape"] = 0x1B;
-            m["Space"] = 0x20; m["Backspace"] = 0x08; m["Delete"] = 0x2E; m["Insert"] = 0x2D;
-            m["Up"] = 0x26; m["Down"] = 0x28; m["Left"] = 0x25; m["Right"] = 0x27;
-            m["Home"] = 0x24; m["End"] = 0x23; m["PgUp"] = 0x21; m["PgDn"] = 0x22;
-            m["VolumeUp"] = 0xAF; m["VolumeDown"] = 0xAE; m["VolumeMute"] = 0xAD;
-            m["PrintScreen"] = 0x2C; m["PrtSc"] = 0x2C; m["PrtScn"] = 0x2C; m["Snapshot"] = 0x2C;
-            m["MediaNext"] = 0xB0; m["MediaPrev"] = 0xB1; m["MediaPlayPause"] = 0xB3;
-            for (int i = 1; i <= 12; i++) m["F" + i] = (ushort)(0x70 + i - 1);
-            return m;
-        }
-
+        /// <summary>WPF 的 Key 枚举 → 规范键名。键名表在 <see cref="KeyNames"/>，录制与发送共用一份。</summary>
         public static string KeyName(Key k)
         {
-            if (k >= Key.A && k <= Key.Z) return ((char)('A' + (k - Key.A))).ToString();
-            if (k >= Key.D0 && k <= Key.D9) return ((char)('0' + (k - Key.D0))).ToString();
-            if (k >= Key.F1 && k <= Key.F12) return "F" + (k - Key.F1 + 1);
-            if (k >= Key.NumPad0 && k <= Key.NumPad9) return "Num" + (k - Key.NumPad0);
-            switch (k)
-            {
-                case Key.Tab: return "Tab";
-                case Key.Enter: return "Enter";
-                case Key.Escape: return "Esc";
-                case Key.Space: return "Space";
-                case Key.Back: return "Backspace";
-                case Key.Delete: return "Delete";
-                case Key.Insert: return "Insert";
-                case Key.Up: return "Up";
-                case Key.Down: return "Down";
-                case Key.Left: return "Left";
-                case Key.Right: return "Right";
-                case Key.Home: return "Home";
-                case Key.End: return "End";
-                case Key.PageUp: return "PgUp";
-                case Key.PageDown: return "PgDn";
-                case Key.OemPlus: return "+";
-                case Key.OemMinus: return "-";
-                case Key.OemComma: return ",";
-                case Key.OemPeriod: return ".";
-                case Key.OemQuestion: return "/";
-                case Key.OemSemicolon: return ";";
-                case Key.OemQuotes: return "'";
-                case Key.OemOpenBrackets: return "[";
-                case Key.OemCloseBrackets: return "]";
-                case Key.OemPipe: return "\\";
-            }
-            return null;
+            return KeyNames.Of(KeyInterop.VirtualKeyFromKey(k));
         }
 
         public static bool SendChord(string spec)
@@ -1294,19 +1147,11 @@ namespace EdgePad
         /// <summary>把组合键展开成一次 SendInput 的按键序列（按下修饰键 → 主键 → 抬起），整批原子提交。</summary>
         public static Native.INPUT[] BuildChord(string spec)
         {
-            if (string.IsNullOrWhiteSpace(spec)) return null;
-            string[] parts = spec.Split('+');
-            var mods = new List<ushort>();
-            ushort key = 0;
-            for (int i = 0; i < parts.Length; i++)
-            {
-                string t = parts[i].Trim();
-                if (t.Length == 0) continue;
-                ushort vk;
-                if (!Map.TryGetValue(t, out vk)) vk = 0;
-                if (i == parts.Length - 1) key = vk; else mods.Add(vk);
-            }
-            if (key == 0) return null;
+            List<ushort> mods;
+            ushort key;
+            // 任何一段解析不出来就整条作废：宁可什么都不发，也不要发半截键
+            // （以前 Oem 键解析失败会被当成 0，可能发出一条「只按下 Ctrl」的脏输入）
+            if (!KeyNames.TryParse(spec, out mods, out key)) return null;
 
             var batch = new List<Native.INPUT>(mods.Count * 2 + 2);
             foreach (var m in mods) batch.Add(KeyInput(m, true));
