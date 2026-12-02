@@ -77,7 +77,7 @@ namespace EdgePad
         {
             if (!TouchpadSettings.ThreeFingerConflict()) return true;   // 系统手势已关，无需确认
 
-            string gName = string.IsNullOrEmpty(gestureName) ? "三指轨迹" : gestureName;
+            string gName = string.IsNullOrEmpty(gestureName) ? "三指手势" : gestureName;
             var dlg = new Window
             {
                 Title = "系统三指手势冲突提醒",

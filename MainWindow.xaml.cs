@@ -864,8 +864,9 @@ namespace EdgePad
                 TxtHint.Text = "角落为横纵边缘交界区（随边缘带宽度自适应）；角落内滑动仍走边缘滑动。\n"
                              + "同时绑定双击与三击时，双击会等待 0.5 秒三击窗口；右下角默认在防误触区内。";
             else
-                TxtHint.Text = "双指 / 三指轨迹：画手势前建议在系统设置中把「三指手势」设为「无」、\n"
-                             + "关闭「双指滚动」，避免系统抢走事件导致两边同时触发。";
+                TxtHint.Text = "三指手势 / 双指轨迹 / 三指轨迹：使用前建议在系统设置中把「三指手势」设为「无」、\n"
+                             + "关闭「双指滚动」，避免系统抢走事件导致两边同时触发。三指拖动与三指轨迹\n"
+                             + "物理上互斥，两个门类都绑了动作时，三指移动自动按轨迹识别（拖动让位）。";
 
             BuildBindings();
         }
@@ -906,8 +907,8 @@ namespace EdgePad
                 dock.Children.Add(new TextBlock
                 {
                     Text = TouchpadSettings.ThreeFingerConflict() || TouchpadSettings.TwoFingerScrollOn()
-                        ? "全板手势可在触控板任意位置起手。系统触摸板手势与双指 / 三指轨迹冲突，见下方分组旁的黄色提醒。"
-                        : "全板手势可在触控板任意位置起手。系统触摸板手势已关闭，双指 / 三指轨迹与系统不会冲突。",
+                        ? "全板手势可在触控板任意位置起手。系统触摸板手势与三指手势、双指 / 三指轨迹冲突，见下方分组旁的黄色提醒。"
+                        : "全板手势可在触控板任意位置起手。系统触摸板手势已关闭，三指手势、双指 / 三指轨迹与系统不会冲突。",
                     Foreground = subBrush,
                     FontSize = 11.5,
                     LineHeight = 16.5,
@@ -990,7 +991,7 @@ namespace EdgePad
                         VerticalAlignment = VerticalAlignment.Center
                     });
                     // ⚠ 只在系统手势确实开着时才显示：用户已按提示关闭的，不再纠缠
-                    if (section == "三指轨迹" && TouchpadSettings.ThreeFingerConflict())
+                    if ((section == "三指手势" || section == "三指轨迹") && TouchpadSettings.ThreeFingerConflict())
                     {
                         secHeader.Children.Add(new Border
                         {
@@ -1040,6 +1041,8 @@ namespace EdgePad
             if (def.Group == "swipe") return "四条边缘滑动";
             if (def.Group == "tap")
                 return (def.Edge.Length == 2) ? "四个角落连击" : "四条边缘双击";
+            // 三指固定手势（v1.1.0 原版）与三指轨迹（新增）分成两个门类
+            if (def.Key == "PAD.drag3" || def.Key == "PAD.pinchin3" || def.Key == "PAD.pinchout3") return "三指手势";
             if (BindingDefs.IsThreeFinger(def.Key)) return "三指轨迹";
             if (def.Edge == "PAD" && (def.Dir == "drag" || def.Dir == "pinchin" || def.Dir == "pinchout")) return "五指手势";
             return "双指轨迹";

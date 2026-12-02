@@ -59,6 +59,10 @@ namespace EdgePad
             new BindingDef { Key = "BR.tap3", Edge = "BR", Dir = "tap3", EdgeName = "右下角", DirName = "三击", Group = "tap" },
 
             // 全板
+            // 全板：三指固定手势（v1.1.0 原版，原样保留）+ 五指
+            new BindingDef { Key = "PAD.drag3",     Edge = "PAD", Dir = "drag3",     EdgeName = "全板", DirName = "三指拖动",     Group = "pad" },
+            new BindingDef { Key = "PAD.pinchin3",  Edge = "PAD", Dir = "pinchin3",  EdgeName = "全板", DirName = "三指向内捏合", Group = "pad" },
+            new BindingDef { Key = "PAD.pinchout3", Edge = "PAD", Dir = "pinchout3", EdgeName = "全板", DirName = "三指向外捏合", Group = "pad" },
             new BindingDef { Key = "PAD.drag",      Edge = "PAD", Dir = "drag",      EdgeName = "全板", DirName = "五指拖动", Group = "pad" },
             new BindingDef { Key = "PAD.pinchin",   Edge = "PAD", Dir = "pinchin",   EdgeName = "全板", DirName = "五指向内捏合", Group = "pad" },
             new BindingDef { Key = "PAD.pinchout",  Edge = "PAD", Dir = "pinchout",  EdgeName = "全板", DirName = "五指向外捏合", Group = "pad" },
@@ -67,11 +71,7 @@ namespace EdgePad
             new BindingDef { Key = "PAD.circle", Edge = "PAD", Dir = "circle", EdgeName = "双指", DirName = "画圈",  Group = "pad" },
             new BindingDef { Key = "PAD.z",      Edge = "PAD", Dir = "z",      EdgeName = "双指", DirName = "画 Z",   Group = "pad" },
             new BindingDef { Key = "PAD.s",      Edge = "PAD", Dir = "s",      EdgeName = "双指", DirName = "画 S",   Group = "pad" },
-            // 三指固定手势（v1.1.0 原版）：拖动/捏合实时判定；绑了下面任一轨迹动作时，拖动让位给轨迹
-            new BindingDef { Key = "PAD.drag3",     Edge = "PAD", Dir = "drag3",     EdgeName = "三指", DirName = "拖动",      Group = "pad" },
-            new BindingDef { Key = "PAD.pinchin3",  Edge = "PAD", Dir = "pinchin3",  EdgeName = "三指", DirName = "向内捏合", Group = "pad" },
-            new BindingDef { Key = "PAD.pinchout3", Edge = "PAD", Dir = "pinchout3", EdgeName = "三指", DirName = "向外捏合", Group = "pad" },
-            // 三指轨迹：与双指画手势各用各的槽位，同一形状可以绑不同动作
+            // 三指轨迹：新增门类，与「三指手势」各用各的槽位（拖动让位规则见 Engine.HandleThree）
             new BindingDef { Key = "PAD.l3",      Edge = "PAD", Dir = "l3",      EdgeName = "三指", DirName = "画 L",   Group = "pad" },
             new BindingDef { Key = "PAD.x3",      Edge = "PAD", Dir = "x3",      EdgeName = "三指", DirName = "画 X",   Group = "pad" },
             new BindingDef { Key = "PAD.circle3", Edge = "PAD", Dir = "circle3", EdgeName = "三指", DirName = "画圈",  Group = "pad" },
