@@ -1227,6 +1227,13 @@ namespace EdgePad
                 ClickSound.OnButtonDown(now + 820, IntPtr.Zero, ClickSound.MsgLeft, 100, 100);
                 bool restSilent = ClickSound.Plays == 0;
 
+                // 3b. 手指按在板上按物理键（停留远超轻点窗口）也是触摸板点击，要响
+                ClickSound.ResetForTest();
+                ClickSound.OnTouchFrame(now, 1);
+                ClickSound.OnTouchFrame(now + 900, 1);
+                ClickSound.OnButtonDown(now + 900, IntPtr.Zero, ClickSound.MsgLeft, 100, 100);
+                bool pressDownSounds = ClickSound.Plays == 1 && ClickSound.LastSound == "left";
+
                 // 4. 轻点过去太久之后的点击不响
                 ClickSound.ResetForTest();
                 ClickSound.OnTouchFrame(now, 1);
@@ -1241,8 +1248,8 @@ namespace EdgePad
                 bool tagged = !ClickSound.WouldPlay(now + 100, ClickSound.Tag);
 
                 ClickSound.Enabled = was;
-                return mouseSilent && tapSounds && restSilent && lateSilent && tagged;
-            }, "点击音没有把触控板和物理鼠标分开");
+                return mouseSilent && tapSounds && restSilent && pressDownSounds && lateSilent && tagged;
+            }, "点击音没有把触控板和物理鼠标分开（含按板物理键发声）");
 
             sb.AppendLine();
             sb.AppendLine("结果：通过 " + _pass + " 项，失败 " + _fail + " 项");

@@ -31,8 +31,9 @@ namespace EdgePad
         /// <summary>轻点抬手后多久内的点击仍算「触摸板点的」。比原来的 400ms 收紧，避免刚摸过板子就点鼠标也响。</summary>
         public const long WindowMs = 200;
 
-        /// <summary>一次触点持续超过这个时间就是「手指搭着」，不是轻点（不会产生点击）。</summary>
-        public const long MaxTapMs = 350;
+        /// <summary>一次触点持续超过这个时间就是「手指搭着」，不算轻点（不会产生点击）。
+        /// 700ms 与 Windows PTP 自己的 tap 判定窗口对齐：慢速轻点也算。</summary>
+        public const long MaxTapMs = 700;
 
         /// <summary>点击可能比「抬手那一帧」先被分发到钩子，留一点提前量。</summary>
         private const long LookBehindMs = 60;
@@ -136,9 +137,10 @@ namespace EdgePad
             long sinceLift = now - Volatile.Read(ref _lastTapLiftMs);
             if (sinceLift >= -LookBehindMs && sinceLift <= WindowMs) return true;
 
-            // 3. 手指还在板上且是短按：点击可能早于抬手帧被分发到钩子
+            // 3. 手指还在板上：按在板上按物理键（主流点击方式之一）也是触摸板点击，
+            //    不限停留时长——上一版限 350ms 把这类点击全误杀了（用户反馈"点击没声了"）。
+            //    手指搭板 + 用鼠标点的误响场景很罕见，两害相权取其轻。
             if (Volatile.Read(ref _touchActive) != 0
-                && now - Volatile.Read(ref _touchStartMs) <= MaxTapMs
                 && now - Volatile.Read(ref _lastTouch) <= WindowMs) return true;
 
             // 注意：这里没有「从没见过触点就一律发声」的兜底。
