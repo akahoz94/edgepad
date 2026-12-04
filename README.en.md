@@ -50,6 +50,8 @@ a **double/triple tap** uses the corner action. The bottom-right corner sits ins
 | ![Mini window](docs/screenshot-mini.png) | ![Toast](docs/screenshot-toast.png) |
 
 - **Lives in the tray**: keeps working when minimized to the tray; optional run-at-login
+- **Single instance**: double-clicking `EdgePad.exe` again does not open a second window — it brings the existing one (even if hidden in the tray) to the front
+- **One-click updates**: silently checks GitHub Releases 8 seconds after startup (can be turned off), or use the "Check for updates" button in the status bar; when a new version exists, one click downloads it, verifies SHA256, replaces the exe in place and restarts — settings and gesture mappings are kept
 - **Performance**: report handling P50 0.01 ms (P99 0.03 ms) · frame interval 8.0 ms / 125 Hz; a built-in UI-thread stall probe records who blocked it in the log
 
 ## Quick start
@@ -58,6 +60,8 @@ a **double/triple tap** uses the corner action. The bottom-right corner sits ins
 
 Grab `EdgePad.exe` from [Releases](https://github.com/lyfZhixing/edgepad/releases) — single file, no install, runtime included — and run it.
 Windows may warn about an unknown publisher on first run: choose "More info → Run anyway".
+
+You only need to do this once: the app checks for new versions itself, and one click on "Update to vX.Y.Z" downloads, replaces and restarts.
 
 ### Build it yourself
 
@@ -96,6 +100,7 @@ dotnet publish -c Release -r win-x64 --self-contained true \
 | `Brightness.cs` | Background coalesced screen brightness control (DDC/CI primary + WMI fallback) |
 | `TouchpadBattery.cs` | Wireless touchpad battery reader (Bluetooth PnP `ContainerId` + HID battery feature reports) |
 | `TouchpadSource.cs` | Enumerates PTP collections, decodes HID reports into contacts |
+| `Updates.cs` | GitHub Release check, download + SHA256 verification, in-place exe replace & restart |
 | `PadView.cs` | Renders the pad map and handles edge-band dragging |
 | `docs/edge-pad.md` | Full design record (Chinese): decisions, measured numbers, debugging history |
 | `tools/*.ps1` | Dev helpers: screenshots, window lookup, clipboard, CPU/log watching |
@@ -110,6 +115,7 @@ EdgePad.exe --brightnesstest  # screen brightness read/write check
 EdgePad.exe --batterytest     # wireless touchpad battery probe
 EdgePad.exe --perftest        # per-frame cost of the hot path
 EdgePad.exe --scrollbench     # scroll / injection / logging timings
+EdgePad.exe --updatecheck     # query the latest GitHub Release (writes updatetest.txt)
 ```
 
 ## License

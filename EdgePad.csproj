@@ -10,6 +10,10 @@
     <AssemblyName>EdgePad</AssemblyName>
     <RootNamespace>EdgePad</RootNamespace>
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <!-- 版本号同时供更新检查比较与界面显示；发版时改这里并打同名 tag -->
+    <Version>1.2.0</Version>
+    <AssemblyVersion>1.2.0.0</AssemblyVersion>
+    <FileVersion>1.2.0.0</FileVersion>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="app.ico" />

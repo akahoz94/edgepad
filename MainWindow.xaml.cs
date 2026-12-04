@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -47,10 +48,18 @@ namespace EdgePad
         private bool _trayTipShown;
         private bool _exiting;
         private int _maxContacts, _maxContactCount, _mismatchLogged;
+        private UpdateInfo _pendingUpdate;
+        private bool _checkingUpdate;
+        private bool _downloadingUpdate;
+        private bool _updateNotified;
+        private CancellationTokenSource _updateCts;
 
         public MainWindow()
         {
             InitializeComponent();
+
+            TxtVersion.Text = "v" + Updates.CurrentVersionText;
+            BtnUpdate.Click += OnUpdateClick;
 
             foreach (var a in Environment.GetCommandLineArgs())
             {
@@ -114,6 +123,11 @@ namespace EdgePad
 
             if (_startHidden) { ShowInTaskbar = false; WindowState = WindowState.Minimized; }
             BuildTray();
+
+            // 启动后静默查一次更新：不阻塞界面，失败也不打扰
+            var autoCheck = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+            autoCheck.Tick += (s, e) => { autoCheck.Stop(); AutoCheckForUpdates(); };
+            autoCheck.Start();
         }
 
         private void InitHid()
@@ -364,9 +378,11 @@ namespace EdgePad
         private void BuildTray()
         {
             if (_tray != null) return;
-            _tray = new Tray(_engine.S.Enabled, _mini != null);
+            _tray = new Tray(_engine.S.Enabled, _mini != null, _engine.S.AutoCheckUpdates);
             _tray.OpenClicked += ShowMain;
             _tray.MiniClicked += ToggleMini;
+            _tray.UpdateClicked += () => { ShowMain(); OnUpdateClick(null, null); };
+            _tray.AutoUpdateToggled += OnAutoUpdateToggled;
             _tray.EnabledToggled += () =>
             {
                 bool on = !(_engine.S.Enabled);
@@ -380,7 +396,15 @@ namespace EdgePad
 
         private void UpdateTrayState()
         {
-            if (_tray != null) _tray.SetState(_engine.S.Enabled, _mini != null);
+            if (_tray != null) _tray.SetState(_engine.S.Enabled, _mini != null, _engine.S.AutoCheckUpdates);
+        }
+
+        private void OnAutoUpdateToggled()
+        {
+            _engine.S.AutoCheckUpdates = !_engine.S.AutoCheckUpdates;
+            _engine.S.Save();
+            UpdateTrayState();
+            OnNotify(_engine.S.AutoCheckUpdates ? "已开启启动时自动检查更新" : "已关闭自动检查更新");
         }
 
         private void ShowMain()
@@ -390,6 +414,16 @@ namespace EdgePad
             Show();
             WindowState = WindowState.Normal;
             Activate();
+        }
+
+        /// <summary>第二次双击 exe 时，已有实例（可能是托盘里的）把主界面亮到前台。</summary>
+        internal void ShowFromSecondInstance()
+        {
+            if (_exiting) return;
+            ShowMain();
+            try { Topmost = true; Topmost = false; } catch { }
+            Activate();
+            LogTrace("第二实例唤出主界面");
         }
 
         /// <summary>隐藏到托盘（不退出）。tip=false 时不弹气泡，用于静默启动。</summary>
@@ -428,6 +462,7 @@ namespace EdgePad
             _exiting = true;
             _reallyExit = true;
 
+            try { if (_updateCts != null) _updateCts.Cancel(); } catch { }
             try { _engine.Shutdown(); } catch { }
             try { _engine.S.Save(); } catch { }
             try { if (_magnifier != null) { _magnifier.Dispose(); _magnifier = null; } } catch { }
@@ -672,6 +707,169 @@ namespace EdgePad
                 return;
             }
             TxtStatus.Text = DateTime.Now.ToString("HH:mm:ss") + "  " + text;
+        }
+
+        // ---------------- 更新 ----------------
+
+        private async void AutoCheckForUpdates()
+        {
+            if (!_engine.S.AutoCheckUpdates) return;
+            await CheckForUpdatesAsync(true);
+        }
+
+        private async Task CheckForUpdatesAsync(bool silent)
+        {
+            if (_checkingUpdate || _downloadingUpdate || _exiting) return;
+            _checkingUpdate = true;
+            try
+            {
+                if (!silent)
+                {
+                    BtnUpdate.IsEnabled = false;
+                    TxtStatus.Text = "正在检查更新…";
+                }
+
+                var info = await Updates.CheckAsync(CancellationToken.None);
+                if (info == null)
+                {
+                    _pendingUpdate = null;
+                    SetUpdateButton("检查更新", false);
+                    if (!silent)
+                    {
+                        TxtStatus.Text = "已是最新版本 v" + Updates.CurrentVersionText;
+                        Toast.Show("已是最新版本", "当前 v" + Updates.CurrentVersionText);
+                    }
+                    else LogTrace("更新检查：已是最新版本");
+                    return;
+                }
+
+                _pendingUpdate = info;
+                SetUpdateButton("更新到 v" + info.VersionText, true);
+
+                if (!silent)
+                {
+                    TxtStatus.Text = "发现新版本 " + info.Tag + "（" + info.SizeText + "），点右下角按钮立即更新";
+                }
+                else if (!_updateNotified)
+                {
+                    _updateNotified = true;
+                    TxtStatus.Text = DateTime.Now.ToString("HH:mm:ss") + "  发现新版本 " + info.Tag + "，点右下角「更新到 v" + info.VersionText + "」";
+                    if (_tray != null)
+                        _tray.Notify("EdgePad 有新版本", "v" + info.VersionText + " 已发布。打开主界面，点「更新到 v" + info.VersionText + "」即可一键升级。");
+                }
+
+                LogTrace("更新检查：发现 " + info.Tag + "（" + info.SizeText + "）");
+            }
+            catch (Exception ex)
+            {
+                LogTrace("更新检查失败：" + ex.Message);
+                if (!silent)
+                {
+                    TxtStatus.Text = "检查更新失败：" + ex.Message;
+                    Toast.Show("检查更新失败", ex.Message);
+                }
+            }
+            finally
+            {
+                _checkingUpdate = false;
+                if (!_exiting) BtnUpdate.IsEnabled = true;
+            }
+        }
+
+        private async void OnUpdateClick(object sender, RoutedEventArgs e)
+        {
+            if (_checkingUpdate || _downloadingUpdate || _exiting) return;
+
+            var info = _pendingUpdate;
+            if (info == null)
+            {
+                await CheckForUpdatesAsync(false);
+                if (_pendingUpdate == null) return;
+                info = _pendingUpdate;
+            }
+
+            string notes = TrimNotes(info.Notes);
+            string text = "发现新版本 " + info.Tag + "（" + info.SizeText + "）。\n\n"
+                        + "更新会下载新的 EdgePad.exe，自动替换并重启；配置和手势映射都会保留。\n\n";
+            if (notes.Length > 0) text += "更新内容：\n" + notes + "\n\n";
+            text += "现在下载并更新吗？";
+
+            if (MessageBox.Show(this, text, "EdgePad 更新", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                return;
+
+            await DownloadAndApplyAsync(info);
+        }
+
+        private async Task DownloadAndApplyAsync(UpdateInfo info)
+        {
+            _downloadingUpdate = true;
+            _updateCts = new CancellationTokenSource();
+            BtnUpdate.IsEnabled = false;
+            BtnUpdate.Content = "准备下载…";
+
+            var progress = new Progress<double>(p =>
+            {
+                int pct = (int)Math.Round(p * 100);
+                BtnUpdate.Content = "下载 " + pct + "%";
+                TxtStatus.Text = "正在下载更新 " + info.Tag + " · " + pct + "%（" + info.SizeText + "）";
+            });
+
+            try
+            {
+                TxtStatus.Text = "正在下载更新 " + info.Tag + "（" + info.SizeText + "）…";
+                LogTrace("开始下载更新 " + info.Tag + " ← " + info.DownloadUrl);
+
+                string path = await Updates.DownloadAsync(info, progress, _updateCts.Token);
+                LogTrace("更新包校验通过：" + path);
+
+                TxtStatus.Text = "正在替换程序并重启…";
+                _downloadingUpdate = false;
+                Updates.ApplyAndRestart(path);
+
+                Log.Write("== 已更新到 " + info.Tag + "，重启 ==");
+                _reallyExit = true;
+                ExitApp();
+            }
+            catch (OperationCanceledException)
+            {
+                bool canceled = _updateCts != null && _updateCts.IsCancellationRequested;
+                TxtStatus.Text = canceled ? "已取消更新" : "下载更新超时，请检查网络后重试";
+            }
+            catch (Exception ex)
+            {
+                LogTrace("更新失败：" + ex);
+                TxtStatus.Text = "更新失败：" + ex.Message;
+                var open = MessageBox.Show(this,
+                    "更新失败：\n" + ex.Message + "\n\n要打开 GitHub Releases 手动下载吗？",
+                    "EdgePad 更新", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (open == MessageBoxResult.Yes) Updates.OpenReleasesPage();
+            }
+            finally
+            {
+                _downloadingUpdate = false;
+                if (_updateCts != null) { _updateCts.Dispose(); _updateCts = null; }
+                if (!_exiting)
+                {
+                    BtnUpdate.IsEnabled = true;
+                    if (_pendingUpdate != null) SetUpdateButton("更新到 v" + _pendingUpdate.VersionText, true);
+                    else SetUpdateButton("检查更新", false);
+                }
+            }
+        }
+
+        private void SetUpdateButton(string text, bool accent)
+        {
+            BtnUpdate.Content = text;
+            BtnUpdate.Style = (Style)FindResource(accent ? "PrimaryButton" : "GhostButton");
+            if (_tray != null) _tray.SetUpdateText(accent ? text + "…" : "检查更新…");
+        }
+
+        private static string TrimNotes(string notes)
+        {
+            if (string.IsNullOrWhiteSpace(notes)) return "";
+            string s = notes.Replace("\r\n", "\n").Replace("\r", "\n").Trim();
+            if (s.Length > 400) s = s.Substring(0, 400) + "…";
+            return s;
         }
 
         private void ApplySettings()

@@ -1,10 +1,20 @@
 using System;
+using System.Threading;
 using System.Windows;
 
 namespace EdgePad
 {
     public partial class App : Application
     {
+        // 单实例：互斥量只用来回答“是不是已经有实例”；第二次启动通过命名事件叫已有实例把窗口亮出来。
+        private const string InstanceMutexName = @"Local\EdgePad.SingleInstance";
+        private const string ShowEventName = @"Local\EdgePad.ShowWindow";
+
+        private Mutex _instanceMutex;
+        private EventWaitHandle _showEvent;
+        private bool _ownsMutex;
+        private volatile bool _listening;
+
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         private struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr dwExtraInfo; }
 
@@ -65,9 +75,160 @@ namespace EdgePad
             Shutdown();
         }
 
+        private async void RunUpdateCheck()
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("更新检查 " + DateTime.Now.ToString("HH:mm:ss"));
+            sb.AppendLine("当前版本=" + Updates.CurrentVersionText);
+            sb.AppendLine("进程=" + Environment.ProcessPath);
+            bool applied = false;
+            try
+            {
+                var info = await Updates.CheckAsync(CancellationToken.None);
+                if (info == null)
+                {
+                    sb.AppendLine("结果=已是最新版本");
+                }
+                else
+                {
+                    sb.AppendLine("新版本=" + info.Tag + "（" + info.SizeText + "）");
+                    sb.AppendLine("资产=" + info.AssetName);
+                    sb.AppendLine("下载地址=" + info.DownloadUrl);
+                    sb.AppendLine("SHA256=" + (string.IsNullOrEmpty(info.Sha256) ? "（接口未提供）" : info.Sha256));
+
+                    if (Environment.GetEnvironmentVariable("EDGEPAD_UPDATE_TEST_DOWNLOAD") == "1")
+                    {
+                        var progress = new Progress<double>(p => { });
+                        string path = await Updates.DownloadAsync(info, progress, CancellationToken.None);
+                        sb.AppendLine("下载并校验=" + path);
+                        if (Environment.GetEnvironmentVariable("EDGEPAD_UPDATE_TEST_APPLY") == "1")
+                        {
+                            sb.AppendLine("替换并重启");
+                            applied = true;
+                            Updates.ApplyAndRestart(path);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("异常：" + ex.GetType().Name + " " + ex.Message);
+            }
+
+            try
+            {
+                System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "updatetest.txt"), sb.ToString());
+            }
+            catch { }
+
+            if (applied) Log.Write("== 测试更新：已替换，旧进程退出 ==");
+            Shutdown();
+        }
+
+        /// <summary>
+        /// 单实例。返回 false 表示已有实例在跑，并且已经把它的窗口叫出来了，当前进程应立即退出。
+        /// --relaunch 是自更新后的重启：旧进程还在退出，这里等它把互斥量让出来。
+        /// </summary>
+        private bool TryEnterSingleInstance()
+        {
+            bool relaunch = false;
+            foreach (var a in Environment.GetCommandLineArgs())
+                if (a == "--relaunch") relaunch = true;
+
+            try
+            {
+                bool created;
+                _instanceMutex = new Mutex(true, InstanceMutexName, out created);
+
+                if (!created)
+                {
+                    if (!relaunch)
+                    {
+                        SignalExistingInstance();
+                        return false;
+                    }
+
+                    bool acquired = false;
+                    try { acquired = _instanceMutex.WaitOne(TimeSpan.FromSeconds(30)); }
+                    catch (AbandonedMutexException) { acquired = true; }
+
+                    if (!acquired)
+                    {
+                        // 旧进程没在预期时间内退出：可能是卡住了。更新文件已经换好，继续把新版本跑起来。
+                        Log.Write("单实例：等待旧进程退出超时，继续启动新版本");
+                        return true;
+                    }
+                }
+
+                _ownsMutex = true;
+                _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                // 互斥量本身出问题不应该挡住程序启动
+                Log.Write("单实例初始化失败，按普通启动继续：" + ex.Message);
+                return true;
+            }
+        }
+
+        private static void SignalExistingInstance()
+        {
+            try
+            {
+                using (var ev = EventWaitHandle.OpenExisting(ShowEventName)) ev.Set();
+            }
+            catch (WaitHandleCannotBeOpenedException) { }
+            catch (Exception) { }
+        }
+
+        private void StartShowListener()
+        {
+            _listening = true;
+            var thread = new Thread(() =>
+            {
+                while (_listening)
+                {
+                    bool signaled;
+                    try { signaled = _showEvent.WaitOne(500); }
+                    catch (ObjectDisposedException) { break; }
+                    catch (Exception) { break; }
+                    if (!signaled) continue;
+
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        var win = MainWindow as MainWindow;
+                        if (win != null) win.ShowFromSecondInstance();
+                    }));
+                }
+            });
+            thread.IsBackground = true;
+            thread.Name = "EdgePad.SingleInstance";
+            thread.Start();
+        }
+
+        protected override void OnExit(ExitEventArgs e)
+        {
+            _listening = false;
+            try { if (_showEvent != null) _showEvent.Set(); } catch { }
+            if (_ownsMutex && _instanceMutex != null)
+            {
+                try { _instanceMutex.ReleaseMutex(); } catch { }
+            }
+            try { if (_showEvent != null) _showEvent.Dispose(); } catch { }
+            try { if (_instanceMutex != null) _instanceMutex.Dispose(); } catch { }
+            base.OnExit(e);
+        }
+
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
+
+            if (e.Args.Length > 0 && e.Args[0] == "--updatecheck")
+            {
+                RunUpdateCheck();
+                return;
+            }
 
             if (e.Args.Length > 0 && e.Args[0] == "--selftest")
             {
@@ -271,6 +432,16 @@ namespace EdgePad
                 Shutdown();
                 return;
             }
+
+            if (!TryEnterSingleInstance())
+            {
+                Shutdown();
+                return;
+            }
+
+            StartShowListener();
+            var cleanup = new Thread(Updates.CleanUp) { IsBackground = true, Name = "EdgePad.UpdateCleanup" };
+            cleanup.Start();
 
             new MainWindow().Show();
         }

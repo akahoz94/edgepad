@@ -189,6 +189,11 @@
     <Border Grid.Row="2" Background="#0E0F16" BorderBrush="{StaticResource LineSubtle}" BorderThickness="0,1,0,0" Padding="22,8">
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock x:Name="TxtVersion" Text="v1.0.0" Foreground="{StaticResource Dim}" FontSize="11"
+                     VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="当前版本"/>
+          <Button x:Name="BtnUpdate" Content="检查更新" Style="{StaticResource GhostButton}"
+                  Padding="10,3" FontSize="11" VerticalAlignment="Center" Margin="0,0,16,0"
+                  ToolTip="从 GitHub Releases 检查并安装新版本"/>
           <CheckBox x:Name="ChkTray" Content="最小化到托盘" Foreground="{StaticResource Dim}"
                     FontSize="11.5" VerticalAlignment="Center" Margin="0,0,18,0"/>
           <CheckBox x:Name="ChkStartup" Content="开机启动" Foreground="{StaticResource Dim}"

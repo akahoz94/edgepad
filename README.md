@@ -49,6 +49,8 @@ EdgePad 把触控板的四个边缘、四个角落做成独立的触发区，手
 | ![悬浮小窗](docs/screenshot-mini.png) | ![提示](docs/screenshot-toast.png) |
 
 - **托盘常驻**：最小化到托盘继续生效，可设开机自启
+- **单实例**：重复双击 `EdgePad.exe` 不会再开第二个窗口，只会把已经在跑的那一个（包括缩在托盘里的）主界面唤到前台
+- **一键更新**：启动 8 秒后静默检查 GitHub Releases（可关），也能点状态栏「检查更新」手动查；发现新版本点「更新到 vX」即自动下载、校验 SHA256、原地替换 exe 并重启，配置和手势映射全部保留
 - **性能**：报文处理 P50 0.01ms（P99 0.03ms）｜帧间隔 8.0ms / 125Hz；界面线程有卡顿探针，日志里能查到是谁卡的
 
 ## 快速开始
@@ -57,6 +59,8 @@ EdgePad 把触控板的四个边缘、四个角落做成独立的触发区，手
 
 到 [Releases](https://github.com/lyfZhixing/edgepad/releases) 下载 `EdgePad.exe`（单文件、免安装、自带运行时），双击运行。
 首次运行 Windows 可能提示“未知发布者”，选「更多信息 → 仍要运行」。
+
+下载过一次之后就不用再来这里换文件了：程序会自己检查新版本，点一下「更新到 vX.Y.Z」就会下载、替换并重启。
 
 ### 自己构建
 
@@ -94,6 +98,7 @@ dotnet publish -c Release -r win-x64 --self-contained true \
 | `Brightness.cs` | 后台合并写入的屏幕亮度调节（DDC/CI 优先 + WMI 回退） |
 | `TouchpadBattery.cs` | 无线触摸板电量检测（蓝牙 PnP `ContainerId` 关联 + HID 电池特征报告） |
 | `TouchpadSource.cs` | 枚举 PTP 集合、解码 HID 报文为触点 |
+| `Updates.cs` | 检查 GitHub Release、下载与 SHA256 校验、原地替换 exe 并重启 |
 | `PadView.cs` | 点阵图渲染与边缘带拖动 |
 | `docs/edge-pad.md` | 完整设计记录：决策、实测数据、排错过程 |
 | `tools/*.ps1` | 开发用：截图、窗口定位、剪贴板、CPU / 日志观察 |
@@ -108,6 +113,7 @@ EdgePad.exe --brightnesstest  # 屏幕亮度读写自检
 EdgePad.exe --batterytest     # 无线触摸板电量检测
 EdgePad.exe --perftest        # 单帧处理耗时实测
 EdgePad.exe --scrollbench     # 滚动 / 注入 / 日志耗时
+EdgePad.exe --updatecheck     # 查 GitHub 最新 Release（结果写 updatetest.txt）
 ```
 
 ## License

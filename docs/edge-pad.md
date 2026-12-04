@@ -986,6 +986,7 @@ dotnet build -c Release
 ./bin/Release/net10.0-windows10.0.19041.0/EdgePad.exe --mediatest next  # 真切一首再读
 ./bin/Release/net10.0-windows10.0.19041.0/EdgePad.exe --patterntest     # 双指轨迹识别自检
 ./bin/Release/net10.0-windows10.0.19041.0/EdgePad.exe --perftest        # 单帧处理耗时 / 轨迹判定耗时实测
+./bin/Release/net10.0-windows10.0.19041.0/EdgePad.exe --updatecheck     # 查 GitHub 最新 Release，结果写 updatetest.txt
 
 # 常驻指标：CPU 与日志
 powershell -File tools/cpuwatch.ps1 -sec 10
@@ -995,3 +996,80 @@ powershell -File tools/logtail.ps1 -n 40
 ./bin/Release/net10.0-windows10.0.19041.0/EdgePad.exe --tray
 
 ```
+
+## 11. 单实例与内置更新（v1.2.0）
+
+### 11.1 为什么做
+
+两个日常问题：
+
+1. 双击 exe 多几次会开出好几份程序：每份都装 `ClickSuppressor` 全局钩子、各开一个托盘图标、各读一份触控板报文，日志和 CPU 都翻倍。
+2. 每次发版都要去 Releases 手动下载 190MB 的 `EdgePad.exe` 替换旧的，用户不会一直跟。
+
+### 11.2 单实例
+
+- 主实例启动时创建 `Local\EdgePad.SingleInstance` 互斥量（`Local\` 只在本登录会话内，多用户 / 远程会话互不干扰），同时创建自动重置的命名事件 `Local\EdgePad.ShowWindow`。
+- 第二次启动 `new Mutex(true, ...)` 返回 `created == false`：先 `EventWaitHandle.OpenExisting(...).Set()` 通知已有实例，然后自己立即 `Shutdown()`。
+- 主实例的监听线程（`EdgePad.SingleInstance`）每 500ms 等一次事件，收到就 `Dispatcher.BeginInvoke` → `MainWindow.ShowFromSecondInstance()`：`ShowMain()`（顺手收起悬浮窗）+ 显示 + `Topmost` 一开一关强制置前。
+- `--selftest` 等测试模式不走单实例，方便在程序运行时跑自检。
+- 自更新重启带 `--relaunch`：旧进程还在退出、互斥量还没放，新进程用 `WaitOne(30s)` 等它，避免更新后出现“新实例被旧实例挡掉”；等待超时则记日志继续启动（文件已经换好，不能让用户没程序用）。
+
+实测（`bin/Release` 版，PowerShell 数进程 + `MainWindowHandle`）：
+
+| 场景 | 进程数 | 可见窗口 |
+|---|---|---|
+| 第一次启动 | 1 | 1 |
+| 再双击一次 | 1 | 1（同一个 PID） |
+| `--tray` 静默启动 | 1 | 0 |
+| 托盘状态再双击 | 1 | 1（同一个 PID 亮出来） |
+
+### 11.3 一键更新
+
+链路：`GET https://api.github.com/repos/lyfZhixing/edgepad/releases/latest` → 比版本 → 挑资产 → 下载 → 校验 → 换 exe → 重启。
+
+- 版本号来自 csproj 的 `<Version>`（当前 1.2.0），tag 必须同名 `vX.Y.Z`；`tag_name` 去掉 `v` 后与程序集版本比较，只认“比当前大”的正式版（跳过 draft / prerelease）。
+- 资产优先取名字正好是 `EdgePad.exe` 的；没有 `.exe` 资产就当作没有更新。
+- 下载到 `%TEMP%\EdgePadUpdate\EdgePad-<ver>.exe(.part)`；边下边报进度，完成后校验三样：API 给的 `size`、GitHub 资产的 `digest`（`sha256:...`，接口没给就跳过）、PE 头 `MZ`。
+- 原地替换利用 Windows 的一条规则：**正在运行的 exe 可以改名，但不能覆盖 / 删除**。顺序是：
+  1. 把下载好的文件复制到程序目录 `EdgePad.update.exe`（先确认目录可写，不行就报“没有权限”）；
+  2. `EdgePad.exe` → `EdgePad.old.exe`；
+  3. `EdgePad.update.exe` → `EdgePad.exe`；
+  4. `Process.Start("EdgePad.exe", "--relaunch")`，旧进程退出。
+
+  第 3 步失败会把 `.old` 改回去，保证任何时候都还有一个能用的 exe。
+- 新进程启动后清理 `EdgePad.old.exe` 和 `%TEMP%\EdgePadUpdate` 里的残留；旧进程可能还没退干净，删不掉就每 500ms 重试，最多 10 秒。
+- 开发 / 调试时 `Environment.ProcessPath` 会是 `dotnet.exe`：这时直接拒绝自动替换，提示手动下载，避免把 dotnet 宿主改名。
+- 界面：状态栏右下角显示当前版本 + 「检查更新」；发现新版本后按钮变主色「更新到 vX.Y.Z」，点击弹确认框（带 release notes 前 400 字），确认后下载并自动重启。托盘菜单也有「检查更新…」，并新增「自动检查更新」开关（默认开，存 `AutoCheckUpdates`）。
+- 网络失败不打扰：静默检查失败只写日志；手动检查失败在状态栏和 Toast 里说原因（GitHub 限流 403 / 429 单独提示）。
+
+实测（本地 HTTP 服务器伪造 `v9.9.9` release，资产 = 当前 exe，带正确 `digest`；测试环境变量 `EDGEPAD_UPDATE_API` / `EDGEPAD_UPDATE_TEST_DOWNLOAD` / `EDGEPAD_UPDATE_TEST_APPLY`）：
+
+```
+更新检查 23:25:17
+当前版本=1.2.0
+新版本=v9.9.9（0.2 MB）
+资产=EdgePad.exe
+SHA256=01f4cc…
+下载并校验=C:\Users\…\Temp\EdgePadUpdate\EdgePad-9.9.9.exe
+替换并重启
+```
+
+替换后：`EdgePad.old.exe` 出现、进程 PID 换掉、主窗口正常显示、`.old` 被新进程清掉；再双击一次仍然只有一个进程。
+
+单文件自包含版（190MB）也跑了同一套流程：改名、换文件、重新拉起、清理 `.old` 都正常。
+真实 GitHub 检查：`--updatecheck` 输出 `结果=已是最新版本`（线上最新 v1.1.0 < 1.2.0）。
+
+### 11.4 发版流程
+
+1. 改 `EdgePad.csproj` 的 `<Version>`（`AssemblyVersion` / `FileVersion` 同步）；
+2. `dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish`
+3. `git tag vX.Y.Z && git push origin vX.Y.Z`；
+4. 在 GitHub Release 上传 `publish/EdgePad.exe`，release 正文附 SHA256（GitHub 现在也会给资产算 `digest`，更新端会优先用它校验）；
+5. 老版本的「检查更新」就能看到它。
+
+### 11.5 已知限制
+
+- 程序目录必须可写（免安装单文件通常没问题；放进 `Program Files` 就需要管理员权限，会被拒绝并提示手动下载）。
+- 每次更新要重新下整个 exe（单文件自包含 ~190MB），没有差分更新；断网 / 限流会失败，但不会破坏旧版本。
+- GitHub 未登录接口限 60 次/小时/IP；被限流时提示稍后再试，不影响手动下载。
+- exe 未签名，更新后的新 exe 仍可能触发 SmartScreen（首次运行时）。

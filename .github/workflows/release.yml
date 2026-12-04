@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Publish single-file exe
+        run: >
+          dotnet publish -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -o publish
+
+      - name: Prepare release notes
+        shell: pwsh
+        run: |
+          $exe = "publish/EdgePad.exe"
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $size = [math]::Round((Get-Item $exe).Length / 1MB, 1)
+          $body = Get-Content docs/release-notes.md -Raw -Encoding utf8
+          $body = $body.Replace("__SHA256__", $hash).Replace("__SIZE__", "$size")
+          $body | Out-File -FilePath release-notes.md -Encoding utf8
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: EdgePad ${{ github.ref_name }}
+          body_path: release-notes.md
+          files: publish/EdgePad.exe
+          fail_on_unmatched_files: true

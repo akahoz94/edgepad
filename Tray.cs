@@ -11,13 +11,17 @@ namespace EdgePad
         private readonly WF.NotifyIcon _icon;
         private readonly WF.ToolStripMenuItem _enabled;
         private readonly WF.ToolStripMenuItem _mini;
+        private readonly WF.ToolStripMenuItem _update;
+        private readonly WF.ToolStripMenuItem _autoUpdate;
 
         public event Action OpenClicked;
         public event Action MiniClicked;
+        public event Action UpdateClicked;
+        public event Action AutoUpdateToggled;
         public event Action EnabledToggled;
         public event Action ExitClicked;
 
-        public Tray(bool enabled, bool miniShown)
+        public Tray(bool enabled, bool miniShown, bool autoUpdate)
         {
             _enabled = new WF.ToolStripMenuItem("启用边缘手势", null, (s, e) => { var h = EnabledToggled; if (h != null) h(); })
             {
@@ -29,10 +33,18 @@ namespace EdgePad
                 Checked = miniShown,
                 CheckOnClick = false
             };
+            _update = new WF.ToolStripMenuItem("检查更新…", null, (s, e) => { var h = UpdateClicked; if (h != null) h(); });
+            _autoUpdate = new WF.ToolStripMenuItem("自动检查更新", null, (s, e) => { var h = AutoUpdateToggled; if (h != null) h(); })
+            {
+                Checked = autoUpdate,
+                CheckOnClick = false
+            };
 
             var menu = new WF.ContextMenuStrip();
             menu.Items.Add(new WF.ToolStripMenuItem("打开主界面", null, (s, e) => { var h = OpenClicked; if (h != null) h(); }));
             menu.Items.Add(_mini);
+            menu.Items.Add(_update);
+            menu.Items.Add(_autoUpdate);
             menu.Items.Add(new WF.ToolStripSeparator());
             menu.Items.Add(_enabled);
             menu.Items.Add(new WF.ToolStripSeparator());
@@ -59,10 +71,17 @@ namespace EdgePad
             return SystemIcons.Application;
         }
 
-        public void SetState(bool enabled, bool miniShown)
+        public void SetState(bool enabled, bool miniShown, bool autoUpdate)
         {
             _enabled.Checked = enabled;
             _mini.Checked = miniShown;
+            _autoUpdate.Checked = autoUpdate;
+        }
+
+        /// <summary>发现新版本后把菜单入口改成“更新到 vX”，没发现时恢复“检查更新…”。</summary>
+        public void SetUpdateText(string text)
+        {
+            try { _update.Text = text; } catch { }
         }
 
         public void SetBattery(BatteryInfo info)
