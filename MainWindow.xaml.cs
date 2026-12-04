@@ -108,6 +108,7 @@ namespace EdgePad
             ChkShakeCursor.Checked += OnShakeCursorChanged;
             ChkShakeCursor.Unchecked += OnShakeCursorChanged;
             BtnReset.Click += OnReset;
+            BtnProfile.Click += (s, e) => OpenProfileDialog();
             BtnFloat.Click += (s, e) => ToggleMini();
             ContentRendered += (s, e) =>
             {
@@ -426,6 +427,21 @@ namespace EdgePad
 
             if (f.Percent >= 0) Toast.ShowProgressText(f.Title, f.Detail, f.Percent);
             else Toast.Show(f.Title, f.Detail);
+        }
+
+        private void OpenProfileDialog()
+        {
+            var dlg = new ProfileDialog(_engine.S, OnProfileApplied) { Owner = this };
+            dlg.ShowDialog();
+        }
+
+        private void OnProfileApplied()
+        {
+            ApplySettings();
+            BuildBindings();
+            UpdateTrayState();
+            OnNotify("配置方案已更新");
+            Toast.Show("配置方案已更新", "手势映射和阈值已刷新");
         }
 
         private void UpdateTrayState()

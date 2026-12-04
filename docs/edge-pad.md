@@ -1133,3 +1133,61 @@ BeginScrub=True
 - 直播 / 未知时长不能拖动进度（没有 `EndTime`）。
 - 播放器实现差异：Chrome / Edge 的 Media Session 页面实测可以 seek；部分客户端只暴露播放 / 暂停，不暴露定位，会提示不支持。
 - 视频模式是全局模式，不按窗口区分；忘记关掉时底部边缘会一直是进度 / 暂停。
+
+
+## 13. 配置方案与 WebDAV 同步
+
+### 13.1 方案里有什么
+
+导出的是「手势方案」，不是整份配置：
+
+- 包含：所有 `Bindings`（动作、参数、单独开关）和影响手势的参数——总开关、冻结光标、吸附、手掌区、打字暂停、屏蔽边缘点击、晃动放大、四条边带宽、手掌区位置、阈值、音量 / 亮度 / 滚动步长、拖拽增益；
+- 不包含：托盘、开机自启、自动更新、WebDAV 账号、当前标签页、`Schema` 这些机器相关或运行时状态。
+
+文件是带信封的 JSON：
+
+```json
+{
+  "App": "EdgePad",
+  "Kind": "gesture-profile",
+  "Version": 1,
+  "SavedAt": "2026-12-05T01:02:03.0000000Z",
+  "Bindings": { "L.up": { "Kind": "keys", "Value": "VolumeUp", "Display": "音量 +", "Enabled": true } },
+  "BandL": 0.1,
+  "Threshold": 90
+}
+```
+
+### 13.2 导入与校验
+
+- `Version` 必须是 1；`App == EdgePad` 且 `Kind == gesture-profile`；
+- 未知的绑定键直接忽略；未知的动作类型（不是 keys / open / brightness / scroll / windowdrag / mousedrag / windowcycle / windowmax / syslock / videomode）降级成「未设置」；
+- 缺的绑定键用默认方案补齐，数值越界会夹到合理范围（边带 0.02–0.45、阈值 20–300 等）；
+- 导入会覆盖当前映射，界面会弹确认；因为 `open` 动作会执行命令，提示只导入信任的文件。
+
+### 13.3 WebDAV
+
+客户端是极简实现（`WebDav.cs`），只读写一个 JSON 文件：
+
+- 填到文件的完整 URL，例如 `https://dav.jianguoyun.com/dav/EdgePad/profile.json`；目录要事先在 WebDAV 里存在，不做 MKCOL；
+- 认证只支持 Basic（用户名 + 应用密码）；`GET` 下载、`PUT` 上传、`HEAD` 测试连接（服务器不支持 HEAD 时回退 `PROPFIND`）；
+- 密码用 Windows DPAPI（CurrentUser）加密后写进 `settings.json`，换 Windows 账户解不开，需要重填；
+- 「上传本地」= 当前方案 PUT 到远端；「下载远端」= GET + 确认 + 应用；「同步」= GET 后比较 `SavedAt`：远端新 3 秒以上弹窗确认下载，本地新则上传，两边一样就提示已是最新。
+
+时间戳只跟「手势方案」走：`Settings.Save()` 会对比方案指纹，只有映射 / 阈值真的变了才更新 `ProfileSavedAt`；只改 WebDAV 地址或密码不会把本地时间顶新。
+
+### 13.4 实测
+
+- `--profiletest`：12 项全过（绑定往返、阈值 / 边带往返、越界夹取、未知动作降级、未知绑定键忽略、坏文件拒绝、DPAPI 往返、指纹变化、时间戳保存 / 无改动不动 / 改配置更新）；
+- 用单文件发布版（190MB）跑同一套自检也 12 项全过，确认 DPAPI 和文件读写进得了自包含 exe；
+- 本地起了一个支持 PUT / GET / HEAD 的 HTTP 服务模拟 WebDAV：
+  - 无认证：上传 OK、下载内容一致、测试连接 OK；
+  - Basic 认证：正确账号上传 / 下载 / 测试全部通过；错误密码返回「WebDAV 认证失败」；
+- 对话框截图检查过布局（本地卡片 + WebDAV 卡片 + 状态行）。
+
+### 13.5 限制
+
+- 不做自动同步、三方合并或冲突备份：同步只在「更新的一侧覆盖另一侧」，覆盖前会确认；
+- 只支持 Basic 认证，不支持 Digest / OAuth；不忽略自签名证书；
+- 远端目录必须已存在；上传 / 下载都针对单个 JSON 文件；
+- 方案不含机器相关设置，导入后开机自启、托盘、自动更新等保持本机原样。

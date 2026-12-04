@@ -54,6 +54,7 @@ a **double/triple tap** uses the corner action. The bottom-right corner sits ins
 - **Single instance**: double-clicking `EdgePad.exe` again does not open a second window — it brings the existing one (even if hidden in the tray) to the front
 - **One-click updates**: silently checks GitHub Releases 8 seconds after startup (can be turned off), or use the "Check for updates" button in the status bar; when a new version exists, one click downloads it, verifies SHA256, replaces the exe in place and restarts — settings and gesture mappings are kept
 - **Video mode**: no window guessing — a manual toggle in the tray menu, or bind the preset action "Video mode (on/off)" to any gesture. When on: bottom-edge left/right swipe = rewind / fast-forward, bottom-edge double tap = play/pause; every other gesture stays unchanged
+- **Config profiles**: the "Profile" button exports the current gesture mappings and thresholds to JSON, imports them back, and syncs over WebDAV (Jianguoyun, Nextcloud, ...); the WebDAV password is encrypted with Windows DPAPI on this machine
 - **Performance**: report handling P50 0.01 ms (P99 0.03 ms) · frame interval 8.0 ms / 125 Hz; a built-in UI-thread stall probe records who blocked it in the log
 
 ## Quick start
@@ -105,6 +106,10 @@ dotnet publish -c Release -r win-x64 --self-contained true \
 | `Updates.cs` | GitHub Release check, download + SHA256 verification, in-place exe replace & restart |
 | `VideoMode.cs` | Video mode: bottom-edge seek / play-pause via the system media session (SMTC) |
 | `SearchCombo.cs` | Searchable dropdown for action binding (Chinese / English / pinyin fuzzy match) |
+| `GestureProfile.cs` | Export/import model for gesture profiles: validation, unknown-action fallback, clamping |
+| `ProfileDialog.cs` | "Profile" dialog: local JSON import/export + WebDAV upload / download / sync |
+| `WebDav.cs` | Minimal WebDAV client (GET / PUT / HEAD, Basic auth) |
+| `Secret.cs` | Windows DPAPI encryption for the WebDAV password |
 | `PadView.cs` | Renders the pad map and handles edge-band dragging |
 | `docs/edge-pad.md` | Full design record (Chinese): decisions, measured numbers, debugging history |
 | `tools/*.ps1` | Dev helpers: screenshots, window lookup, clipboard, CPU/log watching |
@@ -121,6 +126,8 @@ EdgePad.exe --perftest        # per-frame cost of the hot path
 EdgePad.exe --scrollbench     # scroll / injection / logging timings
 EdgePad.exe --updatecheck     # query the latest GitHub Release (writes updatetest.txt)
 EdgePad.exe --videotest       # video-mode check: read the current media session, seek & pause once
+EdgePad.exe --profiletest     # profile check: import/export round-trip, validation, DPAPI
+EdgePad.exe --webdavtest URL  # WebDAV read/write check (overwrites the file at URL)
 ```
 
 ## License

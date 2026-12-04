@@ -173,6 +173,139 @@ namespace EdgePad
             Shutdown();
         }
 
+        private void RunProfileTest()
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("配置方案自检 " + DateTime.Now.ToString("HH:mm:ss"));
+            int pass = 0, fail = 0;
+            Action<string, bool, string> check = (name, ok, detail) =>
+            {
+                if (ok) { pass++; sb.AppendLine("[PASS] " + name); }
+                else { fail++; sb.AppendLine("[FAIL] " + name + "  " + detail); }
+            };
+
+            try
+            {
+                var s = Settings.CreateDefault();
+                s.Set("L.up", Actions.FromPreset("media.next"));
+                s.BandL = 0.18;
+                s.Threshold = 120;
+                s.Enabled = false;
+
+                var profile = GestureProfile.FromSettings(s, DateTime.UtcNow);
+                string json = profile.ToJson();
+                var parsed = GestureProfile.Parse(json);
+                var target = Settings.CreateDefault();
+                parsed.ApplyTo(target);
+
+                check("绑定往返", target.Get("L.up").Value == "MediaNext", target.Get("L.up").Value);
+                check("阈值 / 边带往返", target.Threshold == 120 && Math.Abs(target.BandL - 0.18) < 0.0001,
+                      target.Threshold + " / " + target.BandL);
+                check("总开关往返", target.Enabled == false, target.Enabled.ToString());
+
+                parsed.Threshold = 9999;
+                parsed.BandL = -1;
+                parsed.ApplyTo(target);
+                check("数值越界夹取", target.Threshold == 300 && target.BandL > 0.019 && target.BandL < 0.021,
+                      target.Threshold + " / " + target.BandL);
+
+                var extra = GestureProfile.FromSettings(Settings.CreateDefault());
+                extra.Bindings["L.up"] = new ActionSpec { Kind = "evil", Value = "x", Display = "坏动作" };
+                extra.Bindings["bogus.key"] = Actions.FromPreset("vol.mute");
+                var t2 = Settings.CreateDefault();
+                extra.ApplyTo(t2);
+                check("未知动作被降级", t2.Get("L.up").Kind == "none", t2.Get("L.up").Kind);
+                check("未知绑定键被忽略", !t2.Bindings.ContainsKey("bogus.key"), "仍存在");
+
+                bool badJson = false, badApp = false, badKind = false;
+                try { GestureProfile.Parse("{"); } catch (ProfileException) { badJson = true; }
+                try { GestureProfile.Parse("{\"App\":\"X\",\"Kind\":\"gesture-profile\"}"); } catch (ProfileException) { badApp = true; }
+                try { GestureProfile.Parse("{\"App\":\"EdgePad\",\"Kind\":\"other\"}"); } catch (ProfileException) { badKind = true; }
+                check("坏文件拒绝", badJson && badApp && badKind,
+                      "json=" + badJson + " app=" + badApp + " kind=" + badKind);
+
+                string enc = Secret.Protect("p@ssw0rd");
+                check("DPAPI 密码往返", enc.Length > 0 && Secret.Unprotect(enc) == "p@ssw0rd" && enc.IndexOf("p@ssw0rd", StringComparison.Ordinal) < 0,
+                      enc);
+
+                var f1 = Settings.CreateDefault().ProfileFingerprint();
+                var fs = Settings.CreateDefault();
+                fs.Set("L.up", Actions.FromPreset("media.next"));
+                var f2 = fs.ProfileFingerprint();
+                check("方案指纹随配置变化", f1 != f2, "指纹相同");
+
+                string tmp = System.IO.Path.Combine(AppContext.BaseDirectory,
+                    "profiletest-settings-" + Guid.NewGuid().ToString("N") + ".json");
+                try
+                {
+                    var stamp = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+                    var ts = Settings.CreateDefault();
+                    ts.SaveWithTimestamp(stamp, tmp);
+
+                    var reloaded = Settings.Load(tmp);
+                    check("时间戳随方案保存", Math.Abs((reloaded.ProfileSavedAt - stamp).TotalSeconds) < 2,
+                          reloaded.ProfileSavedAt.ToString("o"));
+
+                    reloaded.Save(tmp);
+                    check("无改动不改时间戳", Math.Abs((reloaded.ProfileSavedAt - stamp).TotalSeconds) < 2,
+                          reloaded.ProfileSavedAt.ToString("o"));
+
+                    reloaded.Set("L.up", Actions.FromPreset("media.next"));
+                    reloaded.Save(tmp);
+                    check("改配置更新时间戳", reloaded.ProfileSavedAt > stamp,
+                          reloaded.ProfileSavedAt.ToString("o"));
+                }
+                finally
+                {
+                    try { System.IO.File.Delete(tmp); } catch { }
+                }
+            }
+            catch (Exception ex)
+            {
+                fail++;
+                sb.AppendLine("[FAIL] 异常：" + ex);
+            }
+
+            sb.AppendLine();
+            sb.AppendLine("结果：通过 " + pass + " 项，失败 " + fail + " 项");
+            try
+            {
+                System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "profiletest.txt"), sb.ToString());
+            }
+            catch { }
+            Shutdown();
+        }
+
+        private async void RunWebDavTest(string url, string user, string password)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("WebDAV 自检 " + DateTime.Now.ToString("HH:mm:ss"));
+            sb.AppendLine("URL=" + url);
+            try
+            {
+                string content = "{\"hello\":\"edgepad\",\"n\":" + DateTime.Now.Ticks + "}";
+                await WebDav.UploadAsync(url, user, password, content);
+                sb.AppendLine("上传=OK");
+
+                string back = await WebDav.DownloadAsync(url, user, password);
+                sb.AppendLine("下载=" + (back == content ? "一致" : "不一致：" + back));
+
+                bool exists = await WebDav.TestAsync(url, user, password);
+                sb.AppendLine("测试连接=OK 文件存在=" + exists);
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("异常：" + ex.GetType().Name + " " + ex.Message);
+            }
+
+            try
+            {
+                System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "webdavtest.txt"), sb.ToString());
+            }
+            catch { }
+            Shutdown();
+        }
+
         /// <summary>
         /// 单实例。返回 false 表示已有实例在跑，并且已经把它的窗口叫出来了，当前进程应立即退出。
         /// --relaunch 是自更新后的重启：旧进程还在退出，这里等它把互斥量让出来。
@@ -281,6 +414,18 @@ namespace EdgePad
             if (e.Args.Length > 0 && e.Args[0] == "--videotest")
             {
                 RunVideoTest();
+                return;
+            }
+
+            if (e.Args.Length > 0 && e.Args[0] == "--profiletest")
+            {
+                RunProfileTest();
+                return;
+            }
+
+            if (e.Args.Length > 0 && e.Args[0] == "--webdavtest" && e.Args.Length > 1)
+            {
+                RunWebDavTest(e.Args[1], e.Args.Length > 2 ? e.Args[2] : "", e.Args.Length > 3 ? e.Args[3] : "");
                 return;
             }
 

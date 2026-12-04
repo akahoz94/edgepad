@@ -24,3 +24,10 @@ updatetest.txt
 
 # 视频模式自检输出
 videotest.txt
+
+# 配置方案 / WebDAV 自检输出
+profiletest.txt
+webdavtest.txt
+
+# 配置方案自检临时文件
+profiletest-settings-*.json

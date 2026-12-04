@@ -53,6 +53,7 @@ EdgePad 把触控板的四个边缘、四个角落做成独立的触发区，手
 - **单实例**：重复双击 `EdgePad.exe` 不会再开第二个窗口，只会把已经在跑的那一个（包括缩在托盘里的）主界面唤到前台
 - **一键更新**：启动 8 秒后静默检查 GitHub Releases（可关），也能点状态栏「检查更新」手动查；发现新版本点「更新到 vX」即自动下载、校验 SHA256、原地替换 exe 并重启，配置和手势映射全部保留
 - **视频模式**：不做窗口猜测，手动开关。托盘菜单有「视频模式」，也可以把预设动作「视频模式（开/关）」绑到任意手势；开启后底部边缘左右拖动 = 快退 / 快进，双击底部边缘 = 播放 / 暂停，其他手势不变
+- **配置方案**：主界面「方案」按钮可以把当前手势映射和阈值导出成 JSON，也可以从文件导入；支持 WebDAV 上传 / 下载 / 同步（坚果云、Nextcloud 等），密码用 Windows DPAPI 加密后保存在本机
 - **性能**：报文处理 P50 0.01ms（P99 0.03ms）｜帧间隔 8.0ms / 125Hz；界面线程有卡顿探针，日志里能查到是谁卡的
 
 ## 快速开始
@@ -103,6 +104,10 @@ dotnet publish -c Release -r win-x64 --self-contained true \
 | `Updates.cs` | 检查 GitHub Release、下载与 SHA256 校验、原地替换 exe 并重启 |
 | `VideoMode.cs` | 视频模式：底部边缘进度 / 播放暂停，走系统媒体会话（SMTC） |
 | `SearchCombo.cs` | 动作绑定的可搜索下拉框（中文 / 英文 / 拼音模糊匹配） |
+| `GestureProfile.cs` | 手势方案的导入导出模型：字段校验、未知动作降级、数值夹取 |
+| `ProfileDialog.cs` | 「方案」对话框：本地文件导入导出 + WebDAV 上传 / 下载 / 同步 |
+| `WebDav.cs` | 极简 WebDAV 客户端（GET / PUT / HEAD，Basic 认证） |
+| `Secret.cs` | WebDAV 密码的 Windows DPAPI 加密 / 解密 |
 | `PadView.cs` | 点阵图渲染与边缘带拖动 |
 | `docs/edge-pad.md` | 完整设计记录：决策、实测数据、排错过程 |
 | `tools/*.ps1` | 开发用：截图、窗口定位、剪贴板、CPU / 日志观察 |
@@ -119,6 +124,8 @@ EdgePad.exe --perftest        # 单帧处理耗时实测
 EdgePad.exe --scrollbench     # 滚动 / 注入 / 日志耗时
 EdgePad.exe --updatecheck     # 查 GitHub 最新 Release（结果写 updatetest.txt）
 EdgePad.exe --videotest       # 视频模式自检：读当前媒体会话并试一次快进 / 暂停
+EdgePad.exe --profiletest     # 配置方案自检：导入导出、字段校验、DPAPI
+EdgePad.exe --webdavtest URL  # WebDAV 读写自检（会覆盖该 URL 指向的文件）
 ```
 
 ## License

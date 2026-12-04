@@ -1,0 +1,215 @@
+using System;
+using System.Collections.Generic;
+using System.Text.Json;
+
+namespace EdgePad
+{
+    public sealed class ProfileException : Exception
+    {
+        public ProfileException(string message) : base(message) { }
+    }
+
+    /// <summary>
+    /// 可导出的“手势方案”：只包含手势映射和影响手势的参数，
+    /// 不含托盘 / 开机自启 / WebDAV 账号等机器相关内容。
+    /// </summary>
+    public sealed class GestureProfile
+    {
+        public const int CurrentVersion = 1;
+
+        public string App { get; set; } = "EdgePad";
+        public string Kind { get; set; } = "gesture-profile";
+        public int Version { get; set; } = CurrentVersion;
+        public DateTime SavedAt { get; set; } = DateTime.UtcNow;
+
+        public Dictionary<string, ActionSpec> Bindings { get; set; } = new Dictionary<string, ActionSpec>(StringComparer.Ordinal);
+
+        public bool Enabled { get; set; } = true;
+        public bool FreezeCursor { get; set; } = true;
+        public bool SnapEdges { get; set; } = true;
+        public bool PalmGuard { get; set; } = true;
+        public bool TypingGuard { get; set; } = true;
+        public bool TypingPauseAll { get; set; } = true;
+        public bool SuppressEdgeTapClick { get; set; } = true;
+        public bool ShakeCursor { get; set; } = true;
+
+        public double BandL { get; set; } = 0.10;
+        public double BandR { get; set; } = 0.10;
+        public double BandT { get; set; } = 0.10;
+        public double BandB { get; set; } = 0.10;
+        public double PalmX0 { get; set; } = 0.72;
+        public double PalmY0 { get; set; } = 0.62;
+
+        public int Threshold { get; set; } = 90;
+        public int VolumeStep { get; set; } = 25;
+        public int BrightnessStep { get; set; } = 45;
+        public int ScrollStep { get; set; } = 40;
+        public int TypingQuietMs { get; set; } = 400;
+        public double DragGain { get; set; } = 1.0;
+
+        private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            PropertyNameCaseInsensitive = true
+        };
+
+        public static GestureProfile FromSettings(Settings s, DateTime? savedAt = null)
+        {
+            var p = new GestureProfile { SavedAt = savedAt ?? DateTime.UtcNow };
+            if (s.Bindings != null)
+            {
+                foreach (var kv in s.Bindings)
+                {
+                    if (kv.Value == null) continue;
+                    p.Bindings[kv.Key] = kv.Value.Clone();
+                }
+            }
+
+            p.Enabled = s.Enabled;
+            p.FreezeCursor = s.FreezeCursor;
+            p.SnapEdges = s.SnapEdges;
+            p.PalmGuard = s.PalmGuard;
+            p.TypingGuard = s.TypingGuard;
+            p.TypingPauseAll = s.TypingPauseAll;
+            p.SuppressEdgeTapClick = s.SuppressEdgeTapClick;
+            p.ShakeCursor = s.ShakeCursor;
+
+            p.BandL = s.BandL;
+            p.BandR = s.BandR;
+            p.BandT = s.BandT;
+            p.BandB = s.BandB;
+            p.PalmX0 = s.PalmX0;
+            p.PalmY0 = s.PalmY0;
+
+            p.Threshold = s.Threshold;
+            p.VolumeStep = s.VolumeStep;
+            p.BrightnessStep = s.BrightnessStep;
+            p.ScrollStep = s.ScrollStep;
+            p.TypingQuietMs = s.TypingQuietMs;
+            p.DragGain = s.DragGain;
+            return p;
+        }
+
+        /// <summary>把方案应用到设置：只认已知绑定键，缺的键补默认，数值做合理范围夹取。</summary>
+        public void ApplyTo(Settings s)
+        {
+            var merged = new Dictionary<string, ActionSpec>(StringComparer.Ordinal);
+            var defaults = Settings.CreateDefault();
+            foreach (var kv in defaults.Bindings) merged[kv.Key] = kv.Value.Clone();
+
+            if (Bindings != null)
+            {
+                foreach (var kv in Bindings)
+                {
+                    if (string.IsNullOrEmpty(kv.Key) || BindingDefs.Find(kv.Key) == null) continue;
+                    if (kv.Value == null) continue;
+                    merged[kv.Key] = Sanitize(kv.Value);
+                }
+            }
+
+            s.Bindings = merged;
+            s.Enabled = Enabled;
+            s.FreezeCursor = FreezeCursor;
+            s.SnapEdges = SnapEdges;
+            s.PalmGuard = PalmGuard;
+            s.TypingGuard = TypingGuard;
+            s.TypingPauseAll = TypingPauseAll;
+            s.SuppressEdgeTapClick = SuppressEdgeTapClick;
+            s.ShakeCursor = ShakeCursor;
+
+            s.BandL = Clamp(BandL, 0.02, 0.45);
+            s.BandR = Clamp(BandR, 0.02, 0.45);
+            s.BandT = Clamp(BandT, 0.02, 0.45);
+            s.BandB = Clamp(BandB, 0.02, 0.45);
+            s.PalmX0 = Clamp(PalmX0, 0.2, 0.95);
+            s.PalmY0 = Clamp(PalmY0, 0.2, 0.95);
+
+            s.Threshold = ClampInt(Threshold, 20, 300);
+            s.VolumeStep = ClampInt(VolumeStep, 5, 200);
+            s.BrightnessStep = ClampInt(BrightnessStep, 5, 200);
+            s.ScrollStep = ClampInt(ScrollStep, 5, 300);
+            s.TypingQuietMs = ClampInt(TypingQuietMs, 0, 5000);
+            s.DragGain = Clamp(DragGain, 0.2, 3.0);
+        }
+
+        public static GestureProfile Parse(string json)
+        {
+            GestureProfile p;
+            try
+            {
+                p = JsonSerializer.Deserialize<GestureProfile>(json, JsonOptions);
+            }
+            catch (Exception ex)
+            {
+                throw new ProfileException("不是合法的 JSON：" + ex.Message);
+            }
+
+            if (p == null) throw new ProfileException("文件是空的");
+            if (!string.Equals(p.App, "EdgePad", StringComparison.Ordinal))
+                throw new ProfileException("不是 EdgePad 的方案文件");
+            if (!string.Equals(p.Kind, "gesture-profile", StringComparison.Ordinal))
+                throw new ProfileException("文件类型不对（Kind 不是 gesture-profile）");
+            if (p.Version < 1 || p.Version > CurrentVersion)
+                throw new ProfileException("方案版本 " + p.Version + " 不受支持");
+            if (p.Bindings == null) p.Bindings = new Dictionary<string, ActionSpec>(StringComparer.Ordinal);
+            if (p.SavedAt == default(DateTime)) p.SavedAt = DateTime.UtcNow;
+            return p;
+        }
+
+        public string ToJson()
+        {
+            return JsonSerializer.Serialize(this, JsonOptions);
+        }
+
+        /// <summary>只用于比较“手势配置有没有变”，时间固定，避免每次序列化都不同。</summary>
+        public static string Fingerprint(Settings s)
+        {
+            return FromSettings(s, DateTime.MinValue).ToJson();
+        }
+
+        private static ActionSpec Sanitize(ActionSpec a)
+        {
+            var c = a.Clone();
+            if (string.IsNullOrEmpty(c.Kind)) c.Kind = "none";
+
+            switch (c.Kind)
+            {
+                case "none":
+                case "keys":
+                case "open":
+                case "brightness":
+                case "scroll":
+                case "windowdrag":
+                case "mousedrag":
+                case "windowcycle":
+                case "windowmax":
+                case "syslock":
+                case "videomode":
+                    break;
+                default:
+                    c.Kind = "none";
+                    c.Value = "";
+                    break;
+            }
+
+            if (string.IsNullOrEmpty(c.Display))
+                c.Display = c.Kind == "none" ? "未设置" : (string.IsNullOrEmpty(c.Value) ? c.Kind : c.Value);
+            return c;
+        }
+
+        private static double Clamp(double v, double min, double max)
+        {
+            if (double.IsNaN(v) || double.IsInfinity(v)) return min;
+            if (v < min) return min;
+            if (v > max) return max;
+            return v;
+        }
+
+        private static int ClampInt(int v, int min, int max)
+        {
+            if (v < min) return min;
+            if (v > max) return max;
+            return v;
+        }
+    }
+}

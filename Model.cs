@@ -177,6 +177,15 @@ namespace EdgePad
         public bool MinimizeToTray { get; set; } = true;        // 最小化 / 关窗时收进托盘
         public bool AutoCheckUpdates { get; set; } = true;      // 启动后自动去 GitHub 查新版本
         public int Schema { get; set; }                         // 配置版本，用来做一次性迁移（0 = 老配置）
+
+        // WebDAV 同步（密码用 DPAPI 加密后存）
+        public string WebDavUrl { get; set; } = "";
+        public string WebDavUser { get; set; } = "";
+        public string WebDavPassword { get; set; } = "";
+        public DateTime ProfileSavedAt { get; set; }            // 手势方案最后一次变化的时间（UTC）
+
+        private string _fingerprint;                            // 上次保存时的手势方案指纹
+
         public Dictionary<string, ActionSpec> Bindings { get; set; } = new Dictionary<string, ActionSpec>(StringComparer.Ordinal);
 
         public static string Path
@@ -192,6 +201,7 @@ namespace EdgePad
         {
             var s = new Settings();
             s.Schema = 6;
+            s.ProfileSavedAt = DateTime.UtcNow;
             s.Bindings["L.up"] = Actions.FromPreset("vol.up");
             s.Bindings["L.down"] = Actions.FromPreset("vol.down");
             s.Bindings["R.up"] = Actions.FromPreset("scroll.up");
@@ -339,19 +349,50 @@ namespace EdgePad
                 if (!s.Bindings.ContainsKey(kv.Key) || s.Bindings[kv.Key] == null)
                     s.Bindings[kv.Key] = kv.Value;
             }
+
+            if (s.ProfileSavedAt == default(DateTime))
+            {
+                try { s.ProfileSavedAt = File.GetLastWriteTimeUtc(path); }
+                catch { s.ProfileSavedAt = DateTime.UtcNow; }
+            }
+            s._fingerprint = s.ProfileFingerprint();
             return s;
         }
 
-        public void Save()
+        public void Save(string filePath = null)
         {
             try
             {
-                string path = Path;
+                string path = filePath ?? Path;
                 string dir = System.IO.Path.GetDirectoryName(path);
                 if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+
+                string fp = ProfileFingerprint();
+                if (string.IsNullOrEmpty(_fingerprint)) _fingerprint = fp;
+                else if (!string.Equals(fp, _fingerprint, StringComparison.Ordinal))
+                {
+                    _fingerprint = fp;
+                    ProfileSavedAt = DateTime.UtcNow;
+                }
+                if (ProfileSavedAt == default(DateTime)) ProfileSavedAt = DateTime.UtcNow;
+
                 File.WriteAllText(path, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
             }
             catch { }
+        }
+
+        /// <summary>导入 / 从云端下载后使用：把时间戳写成方案自己的时间，本次保存不再改成 now。</summary>
+        public void SaveWithTimestamp(DateTime savedAt, string filePath = null)
+        {
+            ProfileSavedAt = savedAt;
+            _fingerprint = ProfileFingerprint();
+            Save(filePath);
+        }
+
+        public string ProfileFingerprint()
+        {
+            try { return GestureProfile.Fingerprint(this); }
+            catch { return ""; }
         }
     }
 }

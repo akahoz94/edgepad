@@ -75,6 +75,8 @@
             <CheckBox x:Name="ChkEnabled" Style="{StaticResource Switch}" IsChecked="True"/>
           </StackPanel>
         </Border>
+        <Button x:Name="BtnProfile" Content="方案" Style="{StaticResource GhostButton}" Padding="13,6" Margin="0,0,8,0"
+                ToolTip="导出手势方案，或用 WebDAV 同步"/>
         <Button x:Name="BtnFloat" Content="悬浮窗" Style="{StaticResource GhostButton}" Padding="13,6" Margin="0,0,8,0"/>
         <Button x:Name="BtnReset" Content="恢复默认" Style="{StaticResource GhostButton}" Padding="13,6"/>
       </StackPanel>
