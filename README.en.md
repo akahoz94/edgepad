@@ -30,6 +30,7 @@ and **the cursor stays put** while an edge gesture runs, so the pointer never dr
 
 Every action can be remapped to any key chord, a command line, or a built-in action (volume, brightness, screenshot, media keys, window ops, left-button drag, scroll, lock screen),
 and each action has its own on/off switch.
+When binding an action you can search by Chinese name, English ID, or pinyin initials — fuzzy matching, filtered as you type, ↑↓ to move, Enter / click to pick.
 
 **Corners vs. edges**: a corner is both the intersection of two edges and its own tap zone — a **swipe** starting in a corner still uses the edge gesture,
 a **double/triple tap** uses the corner action. The bottom-right corner sits inside the palm-rejection zone by default.
@@ -103,6 +104,7 @@ dotnet publish -c Release -r win-x64 --self-contained true \
 | `TouchpadSource.cs` | Enumerates PTP collections, decodes HID reports into contacts |
 | `Updates.cs` | GitHub Release check, download + SHA256 verification, in-place exe replace & restart |
 | `VideoMode.cs` | Video mode: bottom-edge seek / play-pause via the system media session (SMTC) |
+| `SearchCombo.cs` | Searchable dropdown for action binding (Chinese / English / pinyin fuzzy match) |
 | `PadView.cs` | Renders the pad map and handles edge-band dragging |
 | `docs/edge-pad.md` | Full design record (Chinese): decisions, measured numbers, debugging history |
 | `tools/*.ps1` | Dev helpers: screenshots, window lookup, clipboard, CPU/log watching |

@@ -19,12 +19,32 @@ namespace EdgePad
 
         private readonly string _bindingKey;
         private readonly bool _isThreeFinger;
-        private readonly ComboBox _combo = new ComboBox();
+        private readonly SearchCombo _combo = new SearchCombo();
         private readonly TextBox _text = new TextBox();
         private readonly Button _record = new Button { Content = "录制按键" };
         private readonly TextBlock _hint = new TextBlock();
 
         private bool _recording;
+
+        // 预设动作的拼音首字母，只用于搜索；缺项不影响中文 / 英文 ID 搜索
+        private static readonly Dictionary<string, string> SearchPinyin = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "vol.up", "yl" }, { "vol.down", "yl" }, { "vol.mute", "jy" },
+            { "bright.up", "ld" }, { "bright.down", "ld" },
+            { "media.prev", "ssy" }, { "media.next", "xys" }, { "media.play", "bfzt" },
+            { "video.mode", "spms" },
+            { "tab.prev", "sygqbq" }, { "tab.next", "xygqbq" },
+            { "nav.back", "ht" }, { "nav.fwd", "qj" },
+            { "windowdrag", "tdck" }, { "mousedrag", "mnzjtz" },
+            { "wincycle", "zdhzh" }, { "winmaxwin", "zdh" },
+            { "scroll.up", "xsgd" }, { "scroll.down", "xsgd" },
+            { "sys.lock", "sp" }, { "sys.closewin", "gbdqck" },
+            { "win.max", "ckzdh" }, { "win.min", "ckzxh" },
+            { "win.left", "cktzbp" }, { "win.right", "cktybp" },
+            { "taskview", "rwst" }, { "desktop", "xszm" },
+            { "shot", "jt" }, { "shot.win", "ckjt" }, { "shot.full", "qpjt" }, { "shot.prt", "qpjt" },
+            { "enter", "hc" }, { "esc", "esc" }
+        };
 
         public ActionDialog(ActionSpec current, string bindingKey = null)
         {
@@ -268,21 +288,33 @@ namespace EdgePad
                 root.Children.Add(warnCard);
             }
 
-            root.Children.Add(new TextBlock
+            var presetHeader = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 6) };
+
+            var presetLabel = new TextBlock
             {
                 Text = "预设动作",
                 Foreground = new SolidColorBrush(Color.FromRgb(0xA3, 0xA8, 0xBD)),
                 FontSize = 12,
-                Margin = new Thickness(0, 0, 0, 6)
-            });
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(presetLabel, Dock.Left);
 
-            _combo.Height = 34;
+            var searchHint = new TextBlock
+            {
+                Text = "可输入搜索（中文 / 英文 / 拼音首字母）",
+                Foreground = new SolidColorBrush(Color.FromRgb(0x6F, 0x74, 0x8B)),
+                FontSize = 10.5,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(searchHint, Dock.Right);
+
+            presetHeader.Children.Add(searchHint);
+            presetHeader.Children.Add(presetLabel);
+            root.Children.Add(presetHeader);
+
             _combo.Margin = new Thickness(0, 0, 0, 14);
-            _combo.Items.Add(MakeItem("未设置", IdNone));
-            foreach (var p in Actions.Presets) _combo.Items.Add(MakeItem(p.Name, p.Id));
-            _combo.Items.Add(MakeItem("自定义快捷键…", IdCustom));
-            _combo.Items.Add(MakeItem("运行命令…", IdCommand));
-            _combo.SelectionChanged += (s, e) => UpdateEnabled();
+            _combo.SetItems(PresetItems());
+            _combo.SelectionChanged += UpdateEnabled;
             root.Children.Add(_combo);
 
             root.Children.Add(new TextBlock
@@ -345,34 +377,42 @@ namespace EdgePad
             PreviewKeyDown += OnKeyDownCapture;
         }
 
-        private static ComboBoxItem MakeItem(string text, string tag)
+        private static List<SearchCombo.Item> PresetItems()
         {
-            return new ComboBoxItem { Content = text, Tag = tag };
+            var items = new List<SearchCombo.Item>();
+            items.Add(new SearchCombo.Item(IdNone, "未设置", "wz"));
+            foreach (var p in Actions.Presets)
+            {
+                string keys;
+                SearchPinyin.TryGetValue(p.Id, out keys);
+                items.Add(new SearchCombo.Item(p.Id, p.Name, keys));
+            }
+            items.Add(new SearchCombo.Item(IdCustom, "自定义快捷键…", "zdy custom"));
+            items.Add(new SearchCombo.Item(IdCommand, "运行命令…", "yxml cmd command"));
+            return items;
         }
 
         private void SelectCurrent(ActionSpec current)
         {
-            if (current == null || current.Kind == "none") { _combo.SelectedIndex = 0; return; }
+            if (current == null || current.Kind == "none") { _combo.SetSelection(IdNone); return; }
 
             if (current.Kind == "open")
             {
-                _combo.SelectedIndex = _combo.Items.Count - 1;
+                _combo.SetSelection(IdCommand);
                 _text.Text = current.Value ?? "";
                 return;
             }
 
-            foreach (ComboBoxItem item in _combo.Items)
+            foreach (var p in Actions.Presets)
             {
-                string tag = item.Tag as string;
-                if (tag == null || tag.StartsWith("__")) continue;
-                var p = Actions.Find(tag);
-                if (p != null && p.Value == current.Value && p.Kind == current.Kind) { item.IsSelected = true; return; }
+                if (p.Value == current.Value && p.Kind == current.Kind)
+                {
+                    _combo.SetSelection(p.Id);
+                    return;
+                }
             }
 
-            foreach (ComboBoxItem item in _combo.Items)
-            {
-                if ((item.Tag as string) == IdCustom) { item.IsSelected = true; break; }
-            }
+            _combo.SetSelection(IdCustom);
             _text.Text = current.Value ?? "";
         }
 
@@ -386,8 +426,8 @@ namespace EdgePad
 
         private string SelectedTag()
         {
-            var item = _combo.SelectedItem as ComboBoxItem;
-            return item == null ? IdNone : (item.Tag as string);
+            string tag = _combo.SelectedTag;
+            return string.IsNullOrEmpty(tag) ? IdNone : tag;
         }
 
         private void StartRecording()
@@ -436,6 +476,13 @@ namespace EdgePad
         private void Confirm()
         {
             string tag = SelectedTag();
+            if (!_combo.HasSelection)
+            {
+                _hint.Text = "没有匹配的动作，换个关键词试试";
+                _hint.Foreground = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
+                return;
+            }
+
             string value = (_text.Text ?? "").Trim();
 
             ActionSpec candidate;
