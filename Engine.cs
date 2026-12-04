@@ -55,6 +55,12 @@ namespace EdgePad
         private double _dragCx, _dragCy;
         private int _dragX0, _dragY0;
 
+        // 拖动窗口时让指针跟着窗口走：起手记下指针在窗口内的相对位置（抓取偏移），
+        // 之后每帧把指针钉到“窗口左上角 + 偏移”。抬手后指针仍停在被拖的窗口上，
+        // 下一次拖动抓到的还是它，不会因为指针留在原地而误抓窗口挪走后露出来的那个。
+        private bool _grabCursor;
+        private int _grabOffX, _grabOffY;
+
         // 三指手势状态（拖动 / 向内捏合 / 向外捏合）
         private bool _threeActive;
         private bool _threeDragging;
@@ -654,7 +660,8 @@ namespace EdgePad
                 _dragCx = cx;
                 _dragCy = cy;
 
-                if (S.FreezeCursor) Freeze();
+                // 不再原地冻结：拖动期间指针要跟着窗口走（边缘手势仍原地冻结，两边互不影响）
+                BeginDragCursor(h);
                 string title = SystemWindowTarget.TitleOf(h);
                 Notify?.Invoke("五指拖动：" + title);
                 Trace?.Invoke("五指拖动开始 窗口=" + title + " 起点=(" + wx + "," + wy + ")");
@@ -663,8 +670,15 @@ namespace EdgePad
 
             int mdx = (int)Math.Round((cx - _dragCx) * Target.ScreenWidth * S.DragGain);
             int mdy = (int)Math.Round((cy - _dragCy) * Target.ScreenHeight * S.DragGain);
-            if (_dragMouseDown) Target.MouseMoveTo(_dragX0 + mdx, _dragY0 + mdy);
-            else Target.Move(_dragHwnd, _dragX0 + mdx, _dragY0 + mdy);
+            if (_dragMouseDown)
+            {
+                Target.MouseMoveTo(_dragX0 + mdx, _dragY0 + mdy);
+                return;
+            }
+
+            Target.Move(_dragHwnd, _dragX0 + mdx, _dragY0 + mdy);
+            // 窗口挪到哪，指针就跟到哪（保持抓取时指针在窗口内的相对位置）
+            FollowDragCursor(_dragHwnd);
         }
 
         private void HandleThree(List<Contact> contacts, int maxX, int maxY, long nowMs)
@@ -758,7 +772,8 @@ namespace EdgePad
                     _threeY0 = wy;
                     _threeCx = cx;
                     _threeCy = cy;
-                    if (S.FreezeCursor) Freeze();
+                    // 不再原地冻结：拖动期间指针要跟着窗口走（边缘手势仍原地冻结，两边互不影响）
+                    BeginDragCursor(h);
                     string title = SystemWindowTarget.TitleOf(h);
                     Notify?.Invoke("三指拖动：" + title);
                     Trace?.Invoke("三指拖动开始 窗口=" + title + " 起点=(" + wx + "," + wy + ")");
@@ -768,6 +783,8 @@ namespace EdgePad
                 int mdx = (int)Math.Round((cx - _threeCx) * Target.ScreenWidth * S.DragGain);
                 int mdy = (int)Math.Round((cy - _threeCy) * Target.ScreenHeight * S.DragGain);
                 Target.Move(_threeHwnd, _threeX0 + mdx, _threeY0 + mdy);
+                // 窗口挪到哪，指针就跟到哪（保持抓取时指针在窗口内的相对位置）
+                FollowDragCursor(_threeHwnd);
                 return;
             }
 
@@ -822,7 +839,7 @@ namespace EdgePad
             _threeDragging = false;
             if (_threeMouseDown) { _threeMouseDown = false; Target.MouseUp(); }
             _threeHwnd = IntPtr.Zero;
-            ReleaseFreeze();
+            EndDragCursor();
             Trace?.Invoke("三指拖动取消");
         }
 
@@ -834,10 +851,10 @@ namespace EdgePad
             {
                 _threeMouseDown = false;
                 Target.MouseUp();
+                EndDragCursor();
                 Trace?.Invoke("三指左键拖拽结束");
                 return;
             }
-            ReleaseFreeze();
 
             if (S.SnapEdges && _threeHwnd != IntPtr.Zero)
             {
@@ -850,6 +867,9 @@ namespace EdgePad
                     Trace?.Invoke("吸附 " + name);
                 }
             }
+
+            // 吸附会改窗口的位置/尺寸：把指针重新落到吸附后的窗口里，抬手后仍能一眼找到它
+            FinishDragCursor(_threeHwnd);
 
             _threeHwnd = IntPtr.Zero;
             Trace?.Invoke("三指拖动结束");
@@ -870,7 +890,7 @@ namespace EdgePad
             _dragging = false;
             if (_dragMouseDown) { _dragMouseDown = false; Target.MouseUp(); }
             _dragHwnd = IntPtr.Zero;
-            ReleaseFreeze();
+            EndDragCursor();
             Trace?.Invoke("五指拖动取消（判定为捏合）");
         }
 
@@ -882,10 +902,10 @@ namespace EdgePad
             {
                 _dragMouseDown = false;
                 Target.MouseUp();
+                EndDragCursor();
                 Trace?.Invoke("五指左键拖拽结束");
                 return;
             }
-            ReleaseFreeze();
 
             if (S.SnapEdges && _dragHwnd != IntPtr.Zero)
             {
@@ -898,6 +918,9 @@ namespace EdgePad
                     Trace?.Invoke("吸附 " + name);
                 }
             }
+
+            // 吸附会改窗口的位置/尺寸：把指针重新落到吸附后的窗口里，抬手后仍能一眼找到它
+            FinishDragCursor(_dragHwnd);
 
             _dragHwnd = IntPtr.Zero;
             Trace?.Invoke("五指拖动结束");
@@ -1195,6 +1218,98 @@ namespace EdgePad
             if (e == "T") return "顶边缘";
             if (e == "B") return "底边缘";
             return "中部";
+        }
+
+        // ---- 拖动窗口：指针跟着窗口走 ----
+        // 以前拖动窗口时指针被 ClipCursor 原地钉死，窗口挪走后指针还留在原处：
+        // 拖完得满屏找鼠标；下一时机再拖，抓到的往往是窗口挪开后露出来的另一个窗口。
+        // 现在起手记下指针在窗口内的相对位置，之后每帧把指针钉到“窗口左上角 + 偏移”，
+        // 窗口移动多少指针就移动多少；抬手（含吸附）后指针仍停在被拖的窗口里。
+        // 边缘手势（滚动/音量/亮度/点击）走的还是下面的 Freeze()，指针原地不动，两边互不影响。
+        private void BeginDragCursor(IntPtr hwnd)
+        {
+            _grabCursor = false;
+
+            int cx, cy;
+            if (!Target.TryGetCursor(out cx, out cy)) return;
+
+            int rx, ry, w, h;
+            if (!Target.TryGetWindowRect(hwnd, out rx, out ry, out w, out h)) return;
+
+            // 夹进窗口的可见范围：GetWindowRect 含 Win10/11 的隐形拉伸手柄（约 8px），
+            // 指针停在手柄上时，下一次抓窗口可能落到别的窗口；最大化窗口会先被还原，
+            // 指针往往本来就落在还原后的窗口外，这里一并夹回来。
+            int pad = CursorInset(hwnd);
+            _grabOffX = (int)Math.Clamp(cx - rx, pad, Math.Max(pad, w - pad - 1));
+            _grabOffY = (int)Math.Clamp(cy - ry, pad, Math.Max(pad, h - pad - 1));
+            _grabCursor = true;
+
+            AnchorCursor(rx + _grabOffX, ry + _grabOffY);
+        }
+
+        /// <summary>窗口边框的内缩量（按窗口 DPI 缩放）：指针要落在隐形拉伸手柄以内。</summary>
+        private static int CursorInset(IntPtr hwnd)
+        {
+            int pad = (int)Math.Round(8.0 * Native.GetDpiForWindow(hwnd) / 96.0);
+            return pad < 2 ? 2 : pad;
+        }
+
+        /// <summary>窗口移动后把指针重新钉到“窗口左上角 + 抓取偏移”。</summary>
+        private void FollowDragCursor(IntPtr hwnd)
+        {
+            int x, y;
+            if (!DragCursorPoint(hwnd, out x, out y)) return;
+            AnchorCursor(x, y);
+        }
+
+        /// <summary>拖动结束（可能刚吸附过）：把指针落到窗口里，再解除限制。</summary>
+        private void FinishDragCursor(IntPtr hwnd)
+        {
+            if (_grabCursor && hwnd != IntPtr.Zero)
+            {
+                int x, y;
+                if (DragCursorPoint(hwnd, out x, out y))
+                {
+                    ReleaseFreeze();          // 先解除 1×1 限制，否则 SetCursorPos 会被夹回原处
+                    Target.SetCursor(x, y);
+                }
+            }
+            ReleaseFreeze();
+            _grabCursor = false;
+        }
+
+        /// <summary>取消拖动：指针留在当前位置，只清状态并解除限制。</summary>
+        private void EndDragCursor()
+        {
+            ReleaseFreeze();
+            _grabCursor = false;
+        }
+
+        /// <summary>算出指针此刻应该待的点；窗口被系统改了位置/尺寸时会夹回窗口内。</summary>
+        private bool DragCursorPoint(IntPtr hwnd, out int x, out int y)
+        {
+            x = 0;
+            y = 0;
+            if (!_grabCursor || hwnd == IntPtr.Zero) return false;
+
+            int rx, ry, w, h;
+            if (!Target.TryGetWindowRect(hwnd, out rx, out ry, out w, out h)) return false;
+
+            int pad = CursorInset(hwnd);
+            x = (int)Math.Clamp(rx + _grabOffX, rx + pad, rx + Math.Max(pad, w - pad - 1));
+            y = (int)Math.Clamp(ry + _grabOffY, ry + pad, ry + Math.Max(pad, h - pad - 1));
+            return true;
+        }
+
+        /// <summary>把指针移到 (x,y)；开启「冻结光标」时顺带钉在这一点，物理鼠标推不动它。</summary>
+        private void AnchorCursor(int x, int y)
+        {
+            if (S.FreezeCursor)
+            {
+                var r = new Native.RECT { Left = x, Top = y, Right = x + 1, Bottom = y + 1 };
+                if (Native.ClipCursor(ref r)) _frozen = true;
+            }
+            Target.SetCursor(x, y);
         }
 
         private void Freeze()

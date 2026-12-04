@@ -257,6 +257,29 @@ namespace EdgePad
                 return dragTarget.Captures == 1 && dragTarget.LastX == 200 && dragTarget.LastY == 100;
             }, "抓取=" + dragTarget.Captures + " 移动=" + dragTarget.Moves + " 末位置=(" + dragTarget.LastX + "," + dragTarget.LastY + ")");
 
+            // AA2 五指拖动时指针跟着窗口走：窗口右移 100 → 指针也右移 100，抬手后仍停在窗口里
+            var followTarget = new FakeTarget();
+            CheckBool(sb, "五指拖动时指针跟随窗口", () =>
+            {
+                long tfw = 1000;
+                Play(e =>
+                {
+                    e.Target = followTarget;
+                    Feed(e, 5, 900, 600); tfw += 10;   // 落下，开始计时
+                    tfw += 200;
+                    Feed(e, 5, 900, 600); tfw += 10;   // 落稳 → 抓窗口，指针偏移 (200,200)
+                    Feed(e, 5, 1080, 600); tfw += 10;  // 窗口右移 100
+                    Feed(e, 0, 0, 0);                  // 抬手
+                }, null, () => tfw);
+                int wl = followTarget.WinX, wt = followTarget.WinY;
+                int wr = followTarget.WinX + followTarget.WinW, wb = followTarget.WinY + followTarget.WinH;
+                return followTarget.Moves >= 1
+                    && followTarget.LastCursorX == 400 && followTarget.LastCursorY == 300
+                    && followTarget.LastCursorX >= wl && followTarget.LastCursorX <= wr
+                    && followTarget.LastCursorY >= wt && followTarget.LastCursorY <= wb;
+            }, "窗口=(" + followTarget.WinX + "," + followTarget.WinY + ") 指针=("
+               + followTarget.LastCursorX + "," + followTarget.LastCursorY + ")");
+
             // AB 松手后停止拖动
             var stopTarget = new FakeTarget();
             CheckBool(sb, "五指松开后停止拖动", () =>
@@ -734,6 +757,78 @@ namespace EdgePad
                     && threeWinTarget.SnapApplies == 1 && threeWinTarget.AppliedZone == SnapZone.Right;
             }, "抓取=" + threeWinTarget.Captures + " 位置=(" + threeWinTarget.LastX + "," + threeWinTarget.LastY + ") 吸附=" + threeWinTarget.SnapApplies);
 
+            // CC2 三指拖动时指针跟着窗口走（窗口右移 100 → 指针也右移 100）
+            var follow3Target = new FakeTarget();
+            CheckBool(sb, "三指拖动时指针跟随窗口", () =>
+            {
+                long tf3 = 1000;
+                Play(e =>
+                {
+                    e.Target = follow3Target;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("windowdrag"));
+                    Feed(e, 3, 900, 600); tf3 += 80;
+                    Feed(e, 3, 900, 600); tf3 += 10;
+                    Feed(e, 3, 1080, 600); tf3 += 10;
+                    Feed(e, 0, 0, 0);
+                }, null, () => tf3);
+                return follow3Target.Moves >= 1
+                    && follow3Target.LastCursorX == 400 && follow3Target.LastCursorY == 300
+                    && follow3Target.LastCursorX <= follow3Target.WinX + follow3Target.WinW;
+            }, "窗口=(" + follow3Target.WinX + "," + follow3Target.WinY + ") 指针=("
+               + follow3Target.LastCursorX + "," + follow3Target.LastCursorY + ")");
+
+            // CC3 边缘滑动不移动指针（与拖动窗口的跟随互不影响）
+            var edgeCursorTarget = new FakeTarget();
+            var edgeFired = Play(e =>
+            {
+                e.Target = edgeCursorTarget;
+                Feed(e, 1, 50, 700);
+                Feed(e, 1, 50, 600);
+                Feed(e, 0, 0, 0);
+            });
+            CheckBool(sb, "边缘滑动不移动指针", () => edgeFired.Count == 4 && edgeCursorTarget.SetCursorCalls == 0,
+                "触发=" + edgeFired.Count + " 次，设指针 " + edgeCursorTarget.SetCursorCalls + " 次");
+
+            // CC4 最大化窗口还原后指针在窗口外：起拖时先夹回窗口内
+            var clampTarget = new FakeTarget { CursorX0 = 900, CursorY0 = 700 };
+            CheckBool(sb, "指针在窗口外时起拖先夹回窗口内", () =>
+            {
+                long tcl = 1000;
+                Play(e =>
+                {
+                    e.Target = clampTarget;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("windowdrag"));
+                    Feed(e, 3, 900, 600); tcl += 80;
+                    Feed(e, 3, 900, 600); tcl += 10;
+                    Feed(e, 0, 0, 0);
+                }, null, () => tcl);
+                return clampTarget.LastCursorX >= clampTarget.WinX
+                    && clampTarget.LastCursorX <= clampTarget.WinX + clampTarget.WinW
+                    && clampTarget.LastCursorY >= clampTarget.WinY
+                    && clampTarget.LastCursorY <= clampTarget.WinY + clampTarget.WinH;
+            }, "指针=(" + clampTarget.LastCursorX + "," + clampTarget.LastCursorY + ") 窗口=("
+               + clampTarget.WinX + "," + clampTarget.WinY + "," + clampTarget.WinW + "×" + clampTarget.WinH + ")");
+
+            // CC5 吸附后指针仍落在吸附后的窗口里
+            var snapFollowTarget = new FakeTarget { PendingZone = SnapZone.Right };
+            CheckBool(sb, "吸附后指针仍在窗口里", () =>
+            {
+                long tsf = 1000;
+                Play(e =>
+                {
+                    e.Target = snapFollowTarget;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("windowdrag"));
+                    Feed(e, 3, 900, 600); tsf += 80;
+                    Feed(e, 3, 900, 600); tsf += 10;
+                    Feed(e, 3, 1080, 600); tsf += 10;
+                    Feed(e, 0, 0, 0);
+                }, null, () => tsf);
+                return snapFollowTarget.SnapApplies == 1
+                    && snapFollowTarget.LastCursorX >= snapFollowTarget.WinX
+                    && snapFollowTarget.LastCursorX <= snapFollowTarget.WinX + snapFollowTarget.WinW;
+            }, "吸附=" + snapFollowTarget.SnapApplies + " 指针=("
+               + snapFollowTarget.LastCursorX + "," + snapFollowTarget.LastCursorY + ")");
+
             // CD 三指拖动：绑定模拟左键拖拽（按下 → 移动 → 抬起）
             var threeMouseTarget = new FakeTarget();
             CheckBool(sb, "三指模拟左键拖拽", () =>
@@ -997,14 +1092,16 @@ namespace EdgePad
             public int Captures;
             public int Moves;
             public int LastX = -1, LastY = -1;
-            public int X0 = 100, Y0 = 100;
+
+            // 假窗口：拖动时跟着 Move 更新，供“指针跟随窗口”的用例读回
+            public int WinX = 100, WinY = 100, WinW = 600, WinH = 400;
 
             public bool TryCapture(out IntPtr hwnd, out int x, out int y)
             {
                 Captures++;
                 hwnd = new IntPtr(123);
-                x = X0;
-                y = Y0;
+                x = WinX;
+                y = WinY;
                 return true;
             }
 
@@ -1013,6 +1110,8 @@ namespace EdgePad
                 Moves++;
                 LastX = x;
                 LastY = y;
+                WinX = x;
+                WinY = y;
             }
 
             public SnapZone PendingZone = SnapZone.None;
@@ -1022,6 +1121,8 @@ namespace EdgePad
             public int CycleCalls, MaxCalls;
             public IntPtr Current = new IntPtr(456);
             public int CursorX0 = 300, CursorY0 = 300;
+            public int SetCursorCalls;
+            public int LastCursorX = -1, LastCursorY = -1;
             public int MouseDowns, MouseUps, MouseMoves;
             public int LastMouseX = -1, LastMouseY = -1;
 
@@ -1029,6 +1130,18 @@ namespace EdgePad
             public bool CycleWindow(IntPtr hwnd) { CycleCalls++; return true; }
             public bool MaximizeWindow(IntPtr hwnd) { MaxCalls++; return true; }
             public bool TryGetCursor(out int x, out int y) { x = CursorX0; y = CursorY0; return true; }
+
+            public bool TryGetWindowRect(IntPtr hwnd, out int x, out int y, out int width, out int height)
+            {
+                x = WinX;
+                y = WinY;
+                width = WinW;
+                height = WinH;
+                return true;
+            }
+
+            public void SetCursor(int x, int y) { SetCursorCalls++; LastCursorX = x; LastCursorY = y; }
+
             public void MouseDown() { MouseDowns++; }
             public void MouseMoveTo(int x, int y) { MouseMoves++; LastMouseX = x; LastMouseY = y; }
             public void MouseUp() { MouseUps++; }
@@ -1039,6 +1152,14 @@ namespace EdgePad
             {
                 SnapApplies++;
                 AppliedZone = zone;
+
+                // 模拟吸附后的窗口几何（1000×1000 假屏幕）
+                switch (zone)
+                {
+                    case SnapZone.Left: WinX = 0; WinY = 0; WinW = 500; WinH = 1000; break;
+                    case SnapZone.Right: WinX = 500; WinY = 0; WinW = 500; WinH = 1000; break;
+                    case SnapZone.Maximize: WinX = 0; WinY = 0; WinW = 1000; WinH = 1000; break;
+                }
             }
         }
 

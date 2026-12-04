@@ -19,6 +19,8 @@ namespace EdgePad
         bool CycleWindow(IntPtr hwnd);
         bool MaximizeWindow(IntPtr hwnd);
         bool TryGetCursor(out int x, out int y);
+        bool TryGetWindowRect(IntPtr hwnd, out int x, out int y, out int width, out int height);
+        void SetCursor(int x, int y);
         void MouseDown();
         void MouseMoveTo(int x, int y);
         void MouseUp();
@@ -170,6 +172,29 @@ namespace EdgePad
             x = p.X;
             y = p.Y;
             return true;
+        }
+
+        public bool TryGetWindowRect(IntPtr hwnd, out int x, out int y, out int width, out int height)
+        {
+            x = 0;
+            y = 0;
+            width = 1;
+            height = 1;
+            if (hwnd == IntPtr.Zero) return false;
+
+            Native.RECT r;
+            if (!Native.GetWindowRect(hwnd, out r)) return false;
+
+            x = r.Left;
+            y = r.Top;
+            width = Math.Max(1, r.Right - r.Left);
+            height = Math.Max(1, r.Bottom - r.Top);
+            return true;
+        }
+
+        public void SetCursor(int x, int y)
+        {
+            Native.SetCursorPos(x, y);
         }
 
         public void MouseDown()

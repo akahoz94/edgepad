@@ -134,7 +134,7 @@
           <UniformGrid Columns="5">
             <StackPanel Margin="2,0,6,0">
               <CheckBox x:Name="ChkFreeze" Content="冻结光标" IsChecked="True" FontWeight="Medium" Foreground="{StaticResource Text}"/>
-              <TextBlock Text="手势期间锁定指针" Foreground="{StaticResource Dim}" FontSize="10.5" Margin="22,3,0,0"/>
+              <TextBlock Text="边缘手势时锁定指针" Foreground="{StaticResource Dim}" FontSize="10.5" Margin="22,3,0,0"/>
             </StackPanel>
             <StackPanel Margin="4,0,6,0">
               <CheckBox x:Name="ChkSnap" Content="松手吸附" IsChecked="True" FontWeight="Medium" Foreground="{StaticResource Text}"/>

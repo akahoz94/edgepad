@@ -14,7 +14,7 @@ Built and verified on an Apple Magic Trackpad 2 (USB / PTP mode). Any trackpad t
 
 On Windows a Magic Trackpad can only use the stock three/four-finger gestures — edges and corners do nothing.
 EdgePad turns the four edges and the four corners into independent trigger zones: start a swipe inside an edge and the action fires,
-and **the cursor stays put** while the gesture runs, so the pointer never drifts away with your hand.
+and **the cursor stays put** while an edge gesture runs, so the pointer never drifts away with your hand — while a window drag takes the pointer along with the window, so it is still on the window when you let go.
 
 | Zone | Gesture | Default action |
 |---|---|---|
@@ -25,7 +25,7 @@ and **the cursor stays put** while the gesture runs, so the pointer never drifts
 | Edges | double tap | Left: mute · Top: snip screenshot (Win+Shift+S) · Bottom: play/pause · Right: unbound |
 | Corners | double / triple tap | Top-left ×2: Esc · Top-right ×2/×3: window / full screenshot · Bottom-left ×2/×3: next / prev track |
 | Whole pad | three-finger drag / pinch in / pinch out | unbound (warns to disable system 3-finger gestures; supports window drag, left-button drag, or shortcuts) |
-| Whole pad | five-finger drag / pinch | drag window (snaps on release) / maximize⇄minimize / maximize |
+| Whole pad | five-finger drag / pinch | drag window (cursor follows, snaps on release) / maximize⇄minimize / maximize |
 | Whole pad | two-finger L / X / circle | lock screen / close window (disabled by default) / unbound |
 
 Every action can be remapped to any key chord, a command line, or a built-in action (volume, brightness, screenshot, media keys, window ops, left-button drag, scroll, lock screen),
@@ -84,7 +84,7 @@ dotnet publish -c Release -r win-x64 --self-contained true \
   will scroll the page at the same time. Turning off two-finger scrolling (Settings → Bluetooth & devices → Touchpad) is recommended —
   right-edge scrolling already covers it.
 - Three-finger drag/pinch collides with Windows three-finger gestures and five-finger pinch may collide with four-finger gestures; setting the corresponding Windows touchpad gestures to "None" is recommended.
-- Cursor freezing is system-wide (`ClipCursor` pinned to 1×1) and only lasts as long as the gesture (usually well under a second).
+- Cursor freezing is system-wide (`ClipCursor` pinned to 1×1) and only lasts as long as the gesture (usually well under a second); during a window drag the pointer follows the window instead (see `docs/edge-pad.md` §4.1).
 - Thresholds, edge-band widths and the palm zone are all adjustable in the UI.
 
 ## Repository layout
