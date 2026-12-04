@@ -76,6 +76,9 @@ namespace EdgePad
             ClickSuppressor.Log += LogTrace;
             ClickSuppressor.EnsureInstalled();   // 钩子线程提前起好（不阻塞）：装到界面线程上会让全系统鼠标跟着界面重绘卡
             _magnifier = new CursorMagnifier(Dispatcher);
+            VideoMode.WarmUp();
+            VideoMode.Changed += OnVideoModeChanged;
+            VideoMode.Feedback += OnVideoFeedback;
             LogTrace("== EdgePad 启动 ==");
 
             ApplySettings();
@@ -383,6 +386,7 @@ namespace EdgePad
             _tray.MiniClicked += ToggleMini;
             _tray.UpdateClicked += () => { ShowMain(); OnUpdateClick(null, null); };
             _tray.AutoUpdateToggled += OnAutoUpdateToggled;
+            _tray.VideoModeClicked += () => VideoMode.Toggle();
             _tray.EnabledToggled += () =>
             {
                 bool on = !(_engine.S.Enabled);
@@ -392,6 +396,36 @@ namespace EdgePad
             };
             _tray.ExitClicked += () => { _reallyExit = true; ExitApp(); };
             UpdateTrayState();
+            _tray.SetVideoMode(VideoMode.On);
+        }
+
+        private void OnVideoModeChanged(bool on)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(new Action(() => OnVideoModeChanged(on)));
+                return;
+            }
+
+            if (_tray != null) _tray.SetVideoMode(on);
+            TxtVideoMode.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            Toast.Show(on ? "视频模式已开启" : "视频模式已关闭",
+                       on ? "底部边缘左右滑 = 快退 / 快进 · 双击 = 播放 / 暂停"
+                          : "底部边缘恢复原来的动作");
+            OnNotify(on ? "视频模式：开" : "视频模式：关");
+        }
+
+        private void OnVideoFeedback(VideoFeedback f)
+        {
+            if (f == null) return;
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(new Action(() => OnVideoFeedback(f)));
+                return;
+            }
+
+            if (f.Percent >= 0) Toast.ShowProgressText(f.Title, f.Detail, f.Percent);
+            else Toast.Show(f.Title, f.Detail);
         }
 
         private void UpdateTrayState()
@@ -465,6 +499,9 @@ namespace EdgePad
             try { if (_updateCts != null) _updateCts.Cancel(); } catch { }
             try { _engine.Shutdown(); } catch { }
             try { _engine.S.Save(); } catch { }
+            try { VideoMode.Changed -= OnVideoModeChanged; } catch { }
+            try { VideoMode.Feedback -= OnVideoFeedback; } catch { }
+            try { VideoMode.EndScrub(); } catch { }
             try { if (_magnifier != null) { _magnifier.Dispose(); _magnifier = null; } } catch { }
             try { ClickSuppressor.Uninstall(); } catch { }
 

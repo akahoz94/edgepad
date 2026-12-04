@@ -10,6 +10,7 @@ namespace EdgePad
     {
         private readonly WF.NotifyIcon _icon;
         private readonly WF.ToolStripMenuItem _enabled;
+        private readonly WF.ToolStripMenuItem _video;
         private readonly WF.ToolStripMenuItem _mini;
         private readonly WF.ToolStripMenuItem _update;
         private readonly WF.ToolStripMenuItem _autoUpdate;
@@ -18,6 +19,7 @@ namespace EdgePad
         public event Action MiniClicked;
         public event Action UpdateClicked;
         public event Action AutoUpdateToggled;
+        public event Action VideoModeClicked;
         public event Action EnabledToggled;
         public event Action ExitClicked;
 
@@ -31,6 +33,11 @@ namespace EdgePad
             _mini = new WF.ToolStripMenuItem("悬浮窗", null, (s, e) => { var h = MiniClicked; if (h != null) h(); })
             {
                 Checked = miniShown,
+                CheckOnClick = false
+            };
+            _video = new WF.ToolStripMenuItem("视频模式", null, (s, e) => { var h = VideoModeClicked; if (h != null) h(); })
+            {
+                Checked = false,
                 CheckOnClick = false
             };
             _update = new WF.ToolStripMenuItem("检查更新…", null, (s, e) => { var h = UpdateClicked; if (h != null) h(); });
@@ -47,6 +54,7 @@ namespace EdgePad
             menu.Items.Add(_autoUpdate);
             menu.Items.Add(new WF.ToolStripSeparator());
             menu.Items.Add(_enabled);
+            menu.Items.Add(_video);
             menu.Items.Add(new WF.ToolStripSeparator());
             menu.Items.Add(new WF.ToolStripMenuItem("退出 EdgePad", null, (s, e) => { var h = ExitClicked; if (h != null) h(); }));
 
@@ -82,6 +90,11 @@ namespace EdgePad
         public void SetUpdateText(string text)
         {
             try { _update.Text = text; } catch { }
+        }
+
+        public void SetVideoMode(bool on)
+        {
+            try { _video.Checked = on; } catch { }
         }
 
         public void SetBattery(BatteryInfo info)

@@ -102,6 +102,7 @@ namespace EdgePad
             new Preset { Id = "media.prev", Name = "上一首",          Value = "MediaPrev" },
             new Preset { Id = "media.next", Name = "下一首",          Value = "MediaNext" },
             new Preset { Id = "media.play", Name = "播放 / 暂停",     Value = "MediaPlayPause" },
+            new Preset { Id = "video.mode", Name = "视频模式（开/关）", Kind = "videomode", Value = "toggle" },
             new Preset { Id = "tab.prev",   Name = "上一个标签",      Value = "Ctrl+Shift+Tab" },
             new Preset { Id = "tab.next",   Name = "下一个标签",      Value = "Ctrl+Tab" },
             new Preset { Id = "nav.back",   Name = "后退",            Value = "Alt+Left" },

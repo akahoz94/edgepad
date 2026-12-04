@@ -199,6 +199,16 @@ namespace EdgePad
 
             if (_tapCount == 2)
             {
+                // 视频模式下底部边缘双击 = 播放 / 暂停，覆盖原来的底部边缘双击动作
+                if (zone == "B" && VideoMode.On)
+                {
+                    _tapCount = 0;
+                    _pendingZone = null;
+                    Trace?.Invoke("视频模式：双击底部边缘 → 播放 / 暂停");
+                    VideoMode.TogglePlayPause();
+                    return;
+                }
+
                 if (HasAction(zone + ".tap3"))
                 {
                     // 这个区域还有三击：先挂起，等窗口过期再发双击（Tick 里发）
@@ -457,8 +467,13 @@ namespace EdgePad
                 _moved = false;
                 _steps = 0;
 
+                // 视频模式下底部边缘的双击被接管，同样要屏蔽系统“点按即点击”合成的那次点击
+                bool videoEdge = VideoMode.On && _edge == "B";
+                bool videoTap = VideoMode.On && _tapZone == "B";
+                if (videoEdge) VideoMode.BeginScrub();
+
                 // 该边缘绑定了双击动作时，短暂屏蔽系统“点按即点击”合成的那次点击
-                if (S.SuppressEdgeTapClick && HasAction(_tapZone + ".tap2"))
+                if (S.SuppressEdgeTapClick && (videoTap || HasAction(_tapZone + ".tap2")))
                 {
                     // 该区域还配了三击时，窗口要覆盖到三击，否则第三次轻点的系统点击会漏出去
                     int win = DoubleTapMs + (HasAction(_tapZone + ".tap3") ? TripleTapMs : 0) + 300;
@@ -928,6 +943,13 @@ namespace EdgePad
 
         private void HandleAxis(string edge, double delta, bool vertical)
         {
+            // 视频模式：底部边缘改成进度条，不再走原来的后退/前进
+            if (edge == "B" && VideoMode.On)
+            {
+                HandleVideoAxis(delta);
+                return;
+            }
+
             string negKey = vertical ? edge + ".up" : edge + ".left";      // 负方向：上 / 左
             string posKey = vertical ? edge + ".down" : edge + ".right";   // 正方向：下 / 右
 
@@ -1001,6 +1023,25 @@ namespace EdgePad
             Fire(delta < 0 ? negKey : posKey);
         }
 
+        /// <summary>
+        /// 视频模式的底部边缘：横向每 90 单位 ≈ 5 秒，最多 ±120 秒。
+        /// 目标位置始终按“起手位置 + 总秒数”算，来回拖不会累积误差。
+        /// </summary>
+        private void HandleVideoAxis(double delta)
+        {
+            if (Math.Abs(delta) < S.Threshold) return;
+
+            int steps = (int)(delta / 90.0);
+            if (steps > 24) steps = 24;
+            if (steps < -24) steps = -24;
+            if (steps == _steps) return;
+
+            _steps = steps;
+            _latched = true;
+            _fires++;
+            VideoMode.Scrub(steps * 5);
+        }
+
         private static bool IsVolume(ActionSpec a)
         {
             return a != null && a.Kind == "keys" && a.Value != null && a.Value.StartsWith("Volume", StringComparison.Ordinal);
@@ -1049,6 +1090,14 @@ namespace EdgePad
                 bool wok = spec.Kind == "windowcycle" ? Target.CycleWindow(h) : Target.MaximizeWindow(h);
                 Trace?.Invoke("动作 " + key + " = " + spec.Display + " -> " + (wok ? "已执行" : "失败"));
                 if (!wok) Notify?.Invoke("动作未生效：" + spec.Display);
+                return;
+            }
+
+            if (spec.Kind == "videomode")
+            {
+                VideoMode.Toggle();
+                Trace?.Invoke("动作 " + key + " = " + spec.Display + " -> 视频模式" + (VideoMode.On ? "开" : "关"));
+                Notify?.Invoke(VideoMode.On ? "视频模式：开（底部边缘 = 进度 / 播放暂停）" : "视频模式：关（底部边缘恢复原动作）");
                 return;
             }
 

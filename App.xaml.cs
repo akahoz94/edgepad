@@ -125,6 +125,54 @@ namespace EdgePad
             Shutdown();
         }
 
+        private async void RunVideoTest()
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("视频模式自检 " + DateTime.Now.ToString("HH:mm:ss"));
+            sb.AppendLine("会话前：" + VideoMode.Probe());
+            try
+            {
+                VideoMode.Set(true);
+                sb.AppendLine("视频模式=" + (VideoMode.On ? "开" : "关"));
+
+                bool began = VideoMode.BeginScrub();
+                sb.AppendLine("BeginScrub=" + began);
+                if (began)
+                {
+                    VideoMode.Scrub(10);
+                    await System.Threading.Tasks.Task.Delay(1800);
+                    sb.AppendLine("快进 10s 后：" + VideoMode.Probe());
+
+                    VideoMode.Scrub(-5);
+                    await System.Threading.Tasks.Task.Delay(1800);
+                    sb.AppendLine("快退 5s 后：" + VideoMode.Probe());
+                    VideoMode.EndScrub();
+                }
+
+                VideoMode.TogglePlayPause();
+                await System.Threading.Tasks.Task.Delay(1500);
+                sb.AppendLine("播放暂停后：" + VideoMode.Probe());
+
+                var f = VideoMode.LastFeedback;
+                sb.AppendLine("最后反馈：" + (f == null ? "无" : f.Title + " / " + f.Detail));
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("异常：" + ex.GetType().Name + " " + ex.Message);
+            }
+            finally
+            {
+                VideoMode.Set(false);
+            }
+
+            try
+            {
+                System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "videotest.txt"), sb.ToString());
+            }
+            catch { }
+            Shutdown();
+        }
+
         /// <summary>
         /// 单实例。返回 false 表示已有实例在跑，并且已经把它的窗口叫出来了，当前进程应立即退出。
         /// --relaunch 是自更新后的重启：旧进程还在退出，这里等它把互斥量让出来。
@@ -227,6 +275,12 @@ namespace EdgePad
             if (e.Args.Length > 0 && e.Args[0] == "--updatecheck")
             {
                 RunUpdateCheck();
+                return;
+            }
+
+            if (e.Args.Length > 0 && e.Args[0] == "--videotest")
+            {
+                RunVideoTest();
                 return;
             }
 

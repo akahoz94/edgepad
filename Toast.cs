@@ -21,7 +21,7 @@ namespace EdgePad
         private readonly bool _isProgress;
         private const double BarWidth = 196;
 
-        public Toast(string title, string detail, int? progressPercent = null)
+        public Toast(string title, string detail, int? progressPercent = null, string progressText = null)
         {
             _isProgress = progressPercent.HasValue;
 
@@ -52,7 +52,7 @@ namespace EdgePad
             {
                 _detailTb = new TextBlock
                 {
-                    Text = progressPercent.Value + "%",
+                    Text = string.IsNullOrEmpty(progressText) ? progressPercent.Value + "%" : progressText,
                     Foreground = new SolidColorBrush(Color.FromRgb(0xEF, 0xF1, 0xF7)),
                     FontSize = 12.5,
                     FontWeight = FontWeights.SemiBold,
@@ -139,11 +139,11 @@ namespace EdgePad
             _hold.Start();
         }
 
-        private void UpdateProgress(string title, int percent)
+        private void UpdateProgress(string title, int percent, string text)
         {
             int pct = Math.Max(0, Math.Min(100, percent));
             _titleTb.Text = title;
-            if (_detailTb != null) _detailTb.Text = pct + "%";
+            if (_detailTb != null) _detailTb.Text = string.IsNullOrEmpty(text) ? pct + "%" : text;
             if (_barFill != null) _barFill.Width = BarWidth * pct / 100.0;
             BeginAnimation(OpacityProperty, null);
             Opacity = 1;
@@ -166,13 +166,19 @@ namespace EdgePad
         /// <summary>进度类 HUD（如屏幕亮度）：连续更新时原地刷新，不闪烁。</summary>
         public static void ShowProgress(string title, int percent)
         {
+            ShowProgressText(title, null, percent);
+        }
+
+        /// <summary>进度类 HUD，右侧显示自定义文本（如视频的 "01:23 / 45:00"）。</summary>
+        public static void ShowProgressText(string title, string text, int percent)
+        {
             if (_current != null && _current._isProgress && _current.IsVisible)
             {
-                _current.UpdateProgress(title, percent);
+                _current.UpdateProgress(title, percent, text);
                 return;
             }
             if (_current != null) { try { _current.Close(); } catch { } _current = null; }
-            var t = new Toast(title, null, percent);
+            var t = new Toast(title, null, percent, text);
             _current = t;
             t.Closed += (s, e) => { if (ReferenceEquals(_current, t)) _current = null; };
             try { t.Show(); } catch { _current = null; }

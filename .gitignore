@@ -21,3 +21,6 @@ docs/tmp-*.png
 
 # 更新自检输出
 updatetest.txt
+
+# 视频模式自检输出
+videotest.txt

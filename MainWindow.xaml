@@ -189,6 +189,9 @@
     <Border Grid.Row="2" Background="#0E0F16" BorderBrush="{StaticResource LineSubtle}" BorderThickness="0,1,0,0" Padding="22,8">
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock x:Name="TxtVideoMode" Text="● 视频模式" Foreground="{StaticResource AccentLight}" FontSize="11"
+                     VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed"
+                     ToolTip="底部边缘：左右滑=快退/快进，双击=播放/暂停"/>
           <TextBlock x:Name="TxtVersion" Text="v1.0.0" Foreground="{StaticResource Dim}" FontSize="11"
                      VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="当前版本"/>
           <Button x:Name="BtnUpdate" Content="检查更新" Style="{StaticResource GhostButton}"

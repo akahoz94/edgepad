@@ -60,6 +60,28 @@ namespace EdgePad
                 Feed(e, 0, 0, 0);
             }), new[] { "B.left" });
 
+            // E2 视频模式：底边缘左滑改成进度，不再触发原来的后退；关掉后恢复
+            VideoMode.Set(true);
+            try
+            {
+                Check(sb, "视频模式下底边缘左滑不触发后退", Play(e =>
+                {
+                    Feed(e, 1, 900, 1260);
+                    Feed(e, 1, 780, 1258);
+                    Feed(e, 1, 600, 1258);
+                    Feed(e, 0, 0, 0);
+                }), new string[0]);
+            }
+            finally { VideoMode.Set(false); }
+
+            Check(sb, "退出视频模式后底边缘左滑恢复", Play(e =>
+            {
+                Feed(e, 1, 900, 1260);
+                Feed(e, 1, 780, 1258);
+                Feed(e, 1, 600, 1258);
+                Feed(e, 0, 0, 0);
+            }), new[] { "B.left" });
+
             // F 顶边缘左滑（默认绑定亮度 −，连续动作：135 / 45 = 3 档）
             Check(sb, "顶边缘左滑=亮度- 3 档", Play(e =>
             {
@@ -614,6 +636,34 @@ namespace EdgePad
                    && Engine.MediaActionName(Actions.FromPreset("media.next")) == "下一首"
                    && Engine.MediaActionName(Actions.FromPreset("media.prev")) == "上一首",
                 "IsMedia / MediaActionName 判定不正确");
+
+            // BU2 视频模式预设与开关
+            CheckBool(sb, "视频模式预设与开关",
+                () =>
+                {
+                    var v = Actions.FromPreset("video.mode");
+                    if (v.Kind != "videomode" || v.Value != "toggle") return false;
+                    VideoMode.Set(false);
+                    VideoMode.Toggle();
+                    bool on = VideoMode.On;
+                    VideoMode.Toggle();
+                    return on && !VideoMode.On;
+                },
+                "视频模式预设 / 开关不正确");
+
+            // BU3 视频模式可以当成普通动作绑到任意手势上（这里绑左边缘双击）
+            VideoMode.Set(false);
+            long tv = 1000;
+            Play(e =>
+            {
+                Hold(e, 50, 700, 6, ref tv, 10);
+                Lift(e, ref tv, 10);
+                tv += 100;
+                Hold(e, 50, 700, 6, ref tv, 10);
+                Lift(e, ref tv, 10);
+            }, s => s.Set("L.tap2", Actions.FromPreset("video.mode")), () => tv, false);
+            CheckBool(sb, "视频模式可绑定手势切换", () => VideoMode.On, "视频模式动作没有切换");
+            VideoMode.Set(false);
 
             // BV 双指画 L → PAD.l
             Check(sb, "双指画 L 触发", Play(e =>
