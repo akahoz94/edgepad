@@ -1062,10 +1062,16 @@ SHA256=01f4cc…
 ### 11.4 发版流程
 
 1. 改 `EdgePad.csproj` 的 `<Version>`（`AssemblyVersion` / `FileVersion` 同步）；
-2. `dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish`
-3. `git tag vX.Y.Z && git push origin vX.Y.Z`；
-4. 在 GitHub Release 上传 `publish/EdgePad.exe`，release 正文附 SHA256（GitHub 现在也会给资产算 `digest`，更新端会优先用它校验）；
+2. 更新 `docs/release-notes.md`（发布说明里的 `__SIZE__` / `__SHA256__` 由 CI 填真实值）；
+3. 提交并打 tag：`git tag vX.Y.Z && git push origin main vX.Y.Z`；
+4. `.github/workflows/release.yml` 在 tag push 时自动 publish 单文件 exe、算 SHA256、创建 Release 并上传 `EdgePad.exe`（约 3 分钟）；
 5. 老版本的「检查更新」就能看到它。
+
+需要本地打包时还是同一条命令：
+
+```bash
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+```
 
 ### 11.5 已知限制
 
