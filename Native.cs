@@ -87,6 +87,9 @@ namespace EdgePad
         [DllImport("user32.dll", SetLastError = true)] public static extern bool GetCursorPos(out POINT p);
         [DllImport("user32.dll", SetLastError = true)] public static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+        public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
         [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
         [DllImport("user32.dll", SetLastError = true)] public static extern bool LockWorkStation();
         [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int idx);

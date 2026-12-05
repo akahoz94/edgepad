@@ -7,6 +7,8 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Threading;
+using System.Windows.Interop;
 
 namespace EdgePad
 {
@@ -99,7 +101,7 @@ namespace EdgePad
             };
             _input.TextChanged += OnTextChanged;
             _input.PreviewKeyDown += OnKeyDown;
-            _input.PreviewMouseLeftButtonDown += (s, e) => { if (!_popup.IsOpen) OpenAll(); };
+            _input.PreviewMouseLeftButtonDown += (s, e) => QueueOpen();
             SetColumn(_input, 0);
             Children.Add(_input);
 
@@ -125,7 +127,7 @@ namespace EdgePad
                 {
                     _input.Focus();
                     _input.SelectAll();
-                    OpenAll();
+                    QueueOpen();
                 }
             };
             _chevronHost.MouseEnter += (s, e) => chevron.Foreground = RowHiFg;
@@ -242,10 +244,53 @@ namespace EdgePad
             Rebuild("");
         }
 
+        /// <summary>
+        /// 第一次点击就同步开 Popup 时，对话框可能还没完成激活，Popup 的 owner 会落到主窗口；
+        /// 主窗口被模态对话框禁用后，列表看起来就在对话框后面、点不动。
+        /// 推迟到本次鼠标事件处理完、对话框激活以后再开。
+        /// </summary>
+        private void QueueOpen()
+        {
+            if (_popup.IsOpen) return;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+            {
+                var win = Window.GetWindow(this);
+                if (win != null && !win.IsActive) win.Activate();
+                _input.Focus();
+                OpenAll();
+            }));
+        }
+
         private void OpenPopup()
         {
             _popup.Width = Math.Max(260, ActualWidth);
             _popup.IsOpen = true;
+            EnsurePopupOwner();
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(EnsurePopupOwner));
+            if (!_input.IsKeyboardFocusWithin) _input.Focus();
+        }
+
+        /// <summary>
+        /// 兜底：把 Popup 的 Win32 owner 强制设成动作对话框本身。
+        /// 如果它被归到主窗口，模态对话框会把主窗口禁用，列表就会变灰、沉到对话框后面点不中。
+        /// </summary>
+        private void EnsurePopupOwner()
+        {
+            var win = Window.GetWindow(this);
+            if (win == null) return;
+
+            var source = PresentationSource.FromVisual(_popup.Child) as HwndSource;
+            if (source == null) return;
+
+            IntPtr owner = new WindowInteropHelper(win).Handle;
+            if (owner == IntPtr.Zero) return;
+
+            IntPtr current = Native.GetWindow(source.Handle, 4);   // GW_OWNER
+            if (current == owner) return;
+
+            Native.SetWindowLongPtr(source.Handle, -8, owner);     // GWL_HWNDPARENT
+            Native.SetWindowPos(source.Handle, IntPtr.Zero, 0, 0, 0, 0,
+                                0x0001 | 0x0002 | 0x0010);          // NOSIZE | NOMOVE | NOACTIVATE
         }
 
         private void Move(int delta)
