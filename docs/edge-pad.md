@@ -1175,6 +1175,8 @@ BeginScrub=True
 
 目标固定为 `<平台根目录>/EdgePad/profile.json`。上传 / 同步时先 `MKCOL` 创建 `EdgePad` 文件夹（已存在时 405 / 301 视为成功），再 `PUT` 文件；所以云端没有文件夹时会自动建目录并新建方案。
 
+「测试连接」用 `HEAD` 检查文件；父目录还没建时坚果云会返回 409，按“认证通过、云端还没有方案”处理，不误报失败（下载遇到 409 也视为没有文件）。
+
 - 认证只支持 Basic（用户名 + 应用密码）；`GET` 下载、`PUT` 上传、`HEAD` 测试连接（不支持 HEAD 时回退 `PROPFIND`）；
 - 密码用 Windows DPAPI（CurrentUser）加密后写进 `settings.json`，换 Windows 账户解不开，需要重填；
 - **合并**（`GestureProfile.Merge`）：逐动作比较本地 / 云端 / 默认值——一边还是默认、另一边改过，就采用改过的一边（采用云端计入 adopted）；两边都改且不一样时保留本地，计入 kept。阈值等参数同样“本地改过优先，否则跟云端”；

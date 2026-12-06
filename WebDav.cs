@@ -36,6 +36,7 @@ namespace EdgePad
             {
                 CheckAuth(resp);
                 if (resp.StatusCode == HttpStatusCode.NotFound) return null;
+                if (resp.StatusCode == HttpStatusCode.Conflict) return null;   // 父目录还没建，视为没有方案
                 if (!resp.IsSuccessStatusCode) throw Fail("下载", resp);
 
                 long? len = resp.Content.Headers.ContentLength;
@@ -94,6 +95,7 @@ namespace EdgePad
                     return await PropfindAsync(url, user, password).ConfigureAwait(false);
 
                 if (resp.StatusCode == HttpStatusCode.NotFound) return false;
+                if (resp.StatusCode == HttpStatusCode.Conflict) return false; // 父目录还没建，认证本身已通过
                 if (!resp.IsSuccessStatusCode) throw Fail("测试连接", resp);
                 return true;
             }
@@ -153,7 +155,7 @@ namespace EdgePad
             int code = (int)resp.StatusCode;
             string extra = "";
             if (code == 404) extra = "（文件 / 目录不存在）";
-            else if (code == 409) extra = "（远端目录不存在，请先在 WebDAV 里创建目录）";
+            else if (code == 409) extra = "（远端目录还不存在，点「同步」会自动创建）";
             else if (code == 507) extra = "（云端空间不足）";
             else if (code == 405) extra = "（服务器不允许这个操作）";
 

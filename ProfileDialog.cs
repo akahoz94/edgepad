@@ -504,7 +504,7 @@ namespace EdgePad
             {
                 SetStatus("正在连接…", null);
                 bool exists = await WebDav.TestAsync(file, User(), Password());
-                SetStatus(exists ? "连接成功：云端已有 EdgePad/profile.json" : "连接成功：服务器可访问，云端还没有方案", true);
+                SetStatus(exists ? "连接成功：认证通过，云端已有 EdgePad/profile.json" : "连接成功：认证通过；云端还没有方案，点「同步」会自动创建 EdgePad 文件夹", true);
             });
         }
 
