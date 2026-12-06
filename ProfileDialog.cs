@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Threading.Tasks;
@@ -25,6 +26,7 @@ namespace EdgePad
         private readonly StackPanel _serverPanel = new StackPanel();
         private readonly TextBlock _serverLabel = new TextBlock();
         private readonly TextBlock _pathHint = new TextBlock();
+        private readonly StackPanel _jianguoyunHelp = new StackPanel();
         private readonly TextBox _user = new TextBox();
         private readonly PasswordBox _pass = new PasswordBox();
         private readonly TextBlock _status = new TextBlock();
@@ -229,6 +231,27 @@ namespace EdgePad
             _pathHint.TextWrapping = TextWrapping.Wrap;
             _pathHint.Margin = new Thickness(0, 6, 0, 0);
             stack.Children.Add(_pathHint);
+
+            _jianguoyunHelp.Margin = new Thickness(0, 6, 0, 0);
+            _jianguoyunHelp.Children.Add(new TextBlock
+            {
+                Text = "坚果云 WebDAV 要用「应用密码」，不是登录密码：网页版 → 账户信息 → 安全选项 → 第三方应用管理 → 添加应用密码。",
+                FontSize = 11,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xD6, 0xBD, 0x8A)),
+                TextWrapping = TextWrapping.Wrap
+            });
+            var helpBtn = new Button
+            {
+                Content = "查看坚果云帮助",
+                Style = (Style)Application.Current.FindResource("GhostButton"),
+                Padding = new Thickness(12, 4, 12, 4),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 6, 0, 0)
+            };
+            helpBtn.Click += (s, e) => OpenJianguoyunHelp();
+            _jianguoyunHelp.Children.Add(helpBtn);
+            stack.Children.Add(_jianguoyunHelp);
+
             stack.Children.Add(Hint("密码用 Windows DPAPI 加密后保存在本机；换 Windows 账户需要重新填。", 5));
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
@@ -321,7 +344,17 @@ namespace EdgePad
             _serverLabel.Text = platform == "nextcloud"
                 ? "服务器地址（例如 https://cloud.example.com）"
                 : "WebDAV 目录地址（例如 https://dav.example.com/dav/）";
+            _jianguoyunHelp.Visibility = platform == "jianguoyun" ? Visibility.Visible : Visibility.Collapsed;
             UpdatePathHint();
+        }
+
+        private static void OpenJianguoyunHelp()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("https://help.jianguoyun.com/?tag=webdav") { UseShellExecute = true });
+            }
+            catch { }
         }
 
         private void UpdatePathHint()
@@ -597,7 +630,14 @@ namespace EdgePad
             }
             catch (WebDavException ex)
             {
-                SetStatus(ex.Message, false);
+                string msg = ex.Message;
+                if (SelectedPlatform() == "jianguoyun"
+                    && msg.IndexOf("认证", StringComparison.Ordinal) >= 0)
+                {
+                    msg += "\n坚果云要用「应用密码」：网页版 → 账户信息 → 安全选项 → 第三方应用管理 → 添加应用密码。登录密码会一直返回 401。";
+                    try { _pass.Focus(); } catch { }
+                }
+                SetStatus(msg, false);
             }
             catch (Exception ex)
             {
