@@ -53,7 +53,7 @@ EdgePad 把触控板的四个边缘、四个角落做成独立的触发区，手
 - **单实例**：重复双击 `EdgePad.exe` 不会再开第二个窗口，只会把已经在跑的那一个（包括缩在托盘里的）主界面唤到前台
 - **一键更新**：启动 8 秒后静默检查 GitHub Releases（可关），也能点状态栏「检查更新」手动查；发现新版本点「更新到 vX」即自动下载、校验 SHA256、原地替换 exe 并重启，配置和手势映射全部保留
 - **视频模式**：不做窗口猜测，手动开关。托盘菜单有「视频模式」，也可以把预设动作「视频模式（开/关）」绑到任意手势；开启后底部边缘左右拖动 = 快退 / 快进，双击底部边缘 = 播放 / 暂停，其他手势不变
-- **配置方案**：主界面「方案」按钮可以把当前手势映射和阈值导出成 JSON，也可以从文件导入；支持 WebDAV 上传 / 下载 / 同步（坚果云、Nextcloud 等），密码用 Windows DPAPI 加密后保存在本机
+- **配置方案**：主界面「方案」按钮导出手势映射 / 阈值，也能从文件导入；WebDAV 同步支持选择平台（坚果云 / Nextcloud / 其他），填账号即可，云端没有 EdgePad 文件夹会自动创建 `EdgePad/profile.json`；「同步」按动作合并，上传 / 下载是覆盖；密码用 Windows DPAPI 加密保存在本机
 - **性能**：报文处理 P50 0.01ms（P99 0.03ms）｜帧间隔 8.0ms / 125Hz；界面线程有卡顿探针，日志里能查到是谁卡的
 
 ## 快速开始
@@ -125,7 +125,7 @@ EdgePad.exe --scrollbench     # 滚动 / 注入 / 日志耗时
 EdgePad.exe --updatecheck     # 查 GitHub 最新 Release（结果写 updatetest.txt）
 EdgePad.exe --videotest       # 视频模式自检：读当前媒体会话并试一次快进 / 暂停
 EdgePad.exe --profiletest     # 配置方案自检：导入导出、字段校验、DPAPI
-EdgePad.exe --webdavtest URL  # WebDAV 读写自检（会覆盖该 URL 指向的文件）
+EdgePad.exe --webdavtest URL  # WebDAV 自检：URL 是根目录，会在其下建 EdgePad/profile.json
 ```
 
 ## License

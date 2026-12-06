@@ -61,6 +61,24 @@ namespace EdgePad
             }
         }
 
+        /// <summary>确保远端目录存在；不存在就 MKCOL。返回 true 表示本次新建。</summary>
+        public static async Task<bool> EnsureCollectionAsync(string url, string user, string password)
+        {
+            using (var req = new HttpRequestMessage(new HttpMethod("MKCOL"), url))
+            using (var resp = await SendAsync(req, user, password).ConfigureAwait(false))
+            {
+                CheckAuth(resp);
+                int code = (int)resp.StatusCode;
+
+                if (code == 201) return true;                       // 新建成功
+                if (code == 200 || code == 204) return false;
+                if (code == 405 || code == 301 || code == 302) return false;   // 已存在 / 重定向到带斜杠的目录
+                if (code == 409) throw new WebDavException("父目录不存在，无法创建 EdgePad 文件夹（请检查 WebDAV 根地址）");
+                if (!resp.IsSuccessStatusCode) throw Fail("创建目录", resp);
+                return false;
+            }
+        }
+
         /// <summary>探测服务器是否可用；返回远端文件是否已存在。404 也算连通（只是还没上传）。</summary>
         public static async Task<bool> TestAsync(string url, string user, string password)
         {

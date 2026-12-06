@@ -255,10 +255,40 @@ namespace EdgePad
                     check("改配置更新时间戳", reloaded.ProfileSavedAt > stamp,
                           reloaded.ProfileSavedAt.ToString("o"));
                 }
+
                 finally
                 {
                     try { System.IO.File.Delete(tmp); } catch { }
                 }
+
+                var localP = GestureProfile.FromSettings(Settings.CreateDefault());
+                localP.Bindings["L.up"] = Actions.FromPreset("media.next");
+                var remoteP = GestureProfile.FromSettings(Settings.CreateDefault());
+                remoteP.Bindings["R.down"] = Actions.FromPreset("media.prev");
+                remoteP.BandL = 0.20;
+
+                int adopted, kept;
+                var merged = GestureProfile.Merge(localP, remoteP, out adopted, out kept);
+                check("合并采用云端改动",
+                      merged.Bindings["R.down"].Value == "MediaPrev" && adopted >= 1,
+                      merged.Bindings["R.down"].Value + " adopted=" + adopted);
+                check("合并保留本地改动", merged.Bindings["L.up"].Value == "MediaNext",
+                      merged.Bindings["L.up"].Value);
+                check("合并采用云端参数", Math.Abs(merged.BandL - 0.20) < 1e-6,
+                      merged.BandL.ToString());
+
+                var conflict = remoteP.Clone();
+                conflict.Bindings["L.up"] = Actions.FromPreset("media.prev");
+                int adopted2, kept2;
+                var merged2 = GestureProfile.Merge(localP, conflict, out adopted2, out kept2);
+                check("合并冲突保留本地",
+                      merged2.Bindings["L.up"].Value == "MediaNext" && kept2 == 1,
+                      merged2.Bindings["L.up"].Value + " kept=" + kept2);
+
+                check("方案内容比较",
+                      GestureProfile.SameContent(localP, localP.Clone())
+                      && !GestureProfile.SameContent(localP, remoteP),
+                      "SameContent 不正确");
             }
             catch (Exception ex)
             {
@@ -283,14 +313,21 @@ namespace EdgePad
             sb.AppendLine("URL=" + url);
             try
             {
+                string baseUrl = url.TrimEnd('/') + "/";
+                string folder = baseUrl + "EdgePad/";
+                string file = folder + "profile.json";
+
+                bool created = await WebDav.EnsureCollectionAsync(folder, user, password);
+                sb.AppendLine("创建目录=" + (created ? "新建" : "已存在"));
+
                 string content = "{\"hello\":\"edgepad\",\"n\":" + DateTime.Now.Ticks + "}";
-                await WebDav.UploadAsync(url, user, password, content);
+                await WebDav.UploadAsync(file, user, password, content);
                 sb.AppendLine("上传=OK");
 
-                string back = await WebDav.DownloadAsync(url, user, password);
+                string back = await WebDav.DownloadAsync(file, user, password);
                 sb.AppendLine("下载=" + (back == content ? "一致" : "不一致：" + back));
 
-                bool exists = await WebDav.TestAsync(url, user, password);
+                bool exists = await WebDav.TestAsync(file, user, password);
                 sb.AppendLine("测试连接=OK 文件存在=" + exists);
             }
             catch (Exception ex)

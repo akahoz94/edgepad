@@ -20,7 +20,11 @@ namespace EdgePad
         private readonly Settings _settings;
         private readonly Action _onApplied;
 
-        private readonly TextBox _url = new TextBox();
+        private readonly ComboBox _platform = new ComboBox();
+        private readonly TextBox _server = new TextBox();
+        private readonly StackPanel _serverPanel = new StackPanel();
+        private readonly TextBlock _serverLabel = new TextBlock();
+        private readonly TextBlock _pathHint = new TextBlock();
         private readonly TextBox _user = new TextBox();
         private readonly PasswordBox _pass = new PasswordBox();
         private readonly TextBlock _status = new TextBlock();
@@ -168,14 +172,29 @@ namespace EdgePad
         {
             var stack = new StackPanel();
             stack.Children.Add(SectionTitle("WebDAV 同步"));
-            stack.Children.Add(Hint("填到文件的完整地址（目录要已经存在），例如 https://dav.jianguoyun.com/dav/EdgePad/profile.json；密码建议用应用专用密码。", 3));
+            stack.Children.Add(Hint("选平台、填账号即可。云端没有 EdgePad 文件夹会自动创建，并把方案保存为 EdgePad/profile.json；「同步」按动作合并，「上传本地 / 下载远端」是覆盖。", 3));
 
             stack.Children.Add(new TextBlock { Text = "", Height = 8 });
-            stack.Children.Add(Label("服务器文件地址"));
-            _url.Height = 32;
-            _url.FontSize = 12;
-            _url.Text = _settings.WebDavUrl ?? "";
-            stack.Children.Add(_url);
+            stack.Children.Add(Label("平台"));
+            _platform.Height = 32;
+            _platform.FontSize = 12;
+            _platform.Items.Add(PlatformItem("坚果云（dav.jianguoyun.com）", "jianguoyun"));
+            _platform.Items.Add(PlatformItem("Nextcloud / ownCloud", "nextcloud"));
+            _platform.Items.Add(PlatformItem("其他 WebDAV（自定义目录）", "custom"));
+            _platform.SelectionChanged += (s, e) => UpdatePlatformUi();
+            stack.Children.Add(_platform);
+
+            _serverPanel.Margin = new Thickness(0, 8, 0, 0);
+            _serverLabel.Text = "服务器地址";
+            _serverLabel.FontSize = 11.5;
+            _serverLabel.Foreground = new SolidColorBrush(Color.FromRgb(0xA3, 0xA8, 0xBD));
+            _serverLabel.Margin = new Thickness(0, 0, 0, 4);
+            _serverPanel.Children.Add(_serverLabel);
+            _server.Height = 32;
+            _server.FontSize = 12;
+            _server.TextChanged += (s, e) => UpdatePathHint();
+            _serverPanel.Children.Add(_server);
+            stack.Children.Add(_serverPanel);
 
             var account = new Grid { Margin = new Thickness(0, 8, 0, 0) };
             account.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -187,6 +206,7 @@ namespace EdgePad
             _user.Height = 32;
             _user.FontSize = 12;
             _user.Text = _settings.WebDavUser ?? "";
+            _user.TextChanged += (s, e) => UpdatePathHint();
             userStack.Children.Add(_user);
             Grid.SetColumn(userStack, 0);
             account.Children.Add(userStack);
@@ -203,6 +223,12 @@ namespace EdgePad
             account.Children.Add(passStack);
 
             stack.Children.Add(account);
+
+            _pathHint.FontSize = 11;
+            _pathHint.Foreground = new SolidColorBrush(Color.FromRgb(0x6F, 0x74, 0x8B));
+            _pathHint.TextWrapping = TextWrapping.Wrap;
+            _pathHint.Margin = new Thickness(0, 6, 0, 0);
+            stack.Children.Add(_pathHint);
             stack.Children.Add(Hint("密码用 Windows DPAPI 加密后保存在本机；换 Windows 账户需要重新填。", 5));
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
@@ -226,7 +252,143 @@ namespace EdgePad
             _status.Margin = new Thickness(0, 9, 0, 0);
             stack.Children.Add(_status);
 
+            LoadPlatformAndServer();
+            UpdatePlatformUi();
+
             return Card(stack);
+        }
+
+        private static ComboBoxItem PlatformItem(string text, string tag)
+        {
+            return new ComboBoxItem { Content = text, Tag = tag };
+        }
+
+        private void LoadPlatformAndServer()
+        {
+            string platform = (_settings.WebDavPlatform ?? "").Trim();
+            if (string.IsNullOrEmpty(platform))
+            {
+                string legacy = (_settings.WebDavUrl ?? "").Trim();
+                if (legacy.IndexOf("jianguoyun.com", StringComparison.OrdinalIgnoreCase) >= 0) platform = "jianguoyun";
+                else if (legacy.IndexOf("/remote.php/dav/files/", StringComparison.OrdinalIgnoreCase) >= 0) platform = "nextcloud";
+                else platform = legacy.Length == 0 ? "jianguoyun" : "custom";
+            }
+
+            bool found = false;
+            foreach (ComboBoxItem it in _platform.Items)
+            {
+                if ((it.Tag as string) == platform) { _platform.SelectedItem = it; found = true; break; }
+            }
+            if (!found) _platform.SelectedIndex = 0;
+
+            string server = (_settings.WebDavServer ?? "").Trim();
+            string old = (_settings.WebDavUrl ?? "").Trim();
+            if (string.IsNullOrEmpty(server) && old.Length > 0)
+            {
+                if (platform == "nextcloud")
+                {
+                    int idx = old.IndexOf("/remote.php/dav/files/", StringComparison.OrdinalIgnoreCase);
+                    if (idx > 0) server = old.Substring(0, idx);
+                    else
+                    {
+                        Uri uri;
+                        if (Uri.TryCreate(old, UriKind.Absolute, out uri)) server = uri.GetLeftPart(UriPartial.Authority);
+                    }
+                }
+                else if (platform == "custom")
+                {
+                    string t = old.TrimEnd('/');
+                    if (t.EndsWith("/EdgePad/profile.json", StringComparison.OrdinalIgnoreCase))
+                        t = t.Substring(0, t.Length - "/EdgePad/profile.json".Length);
+                    else if (t.EndsWith("/profile.json", StringComparison.OrdinalIgnoreCase))
+                        t = t.Substring(0, t.Length - "/profile.json".Length);
+                    server = t.TrimEnd('/');
+                }
+            }
+            _server.Text = server;
+        }
+
+        private string SelectedPlatform()
+        {
+            var item = _platform.SelectedItem as ComboBoxItem;
+            return item != null && item.Tag is string ? (string)item.Tag : "jianguoyun";
+        }
+
+        private void UpdatePlatformUi()
+        {
+            string platform = SelectedPlatform();
+            _serverPanel.Visibility = platform == "jianguoyun" ? Visibility.Collapsed : Visibility.Visible;
+            _serverLabel.Text = platform == "nextcloud"
+                ? "服务器地址（例如 https://cloud.example.com）"
+                : "WebDAV 目录地址（例如 https://dav.example.com/dav/）";
+            UpdatePathHint();
+        }
+
+        private void UpdatePathHint()
+        {
+            string folder, file, error;
+            if (TryBuildTarget(out folder, out file, out error))
+                _pathHint.Text = "云端文件：" + file + "（不存在时自动创建 EdgePad 文件夹）";
+            else
+                _pathHint.Text = string.IsNullOrEmpty(error) ? "填写完整后显示云端文件路径" : error;
+        }
+
+        private bool TryBuildTarget(out string folder, out string file, out string error)
+        {
+            folder = null;
+            file = null;
+            error = null;
+            string platform = SelectedPlatform();
+            string baseUrl;
+
+            if (platform == "jianguoyun")
+            {
+                baseUrl = "https://dav.jianguoyun.com/dav/";
+            }
+            else if (platform == "nextcloud")
+            {
+                string server = (_server.Text ?? "").Trim().TrimEnd('/');
+                Uri uri;
+                if (!Uri.TryCreate(server, UriKind.Absolute, out uri)
+                    || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                {
+                    error = "请填写 Nextcloud 服务器地址（https://...）";
+                    return false;
+                }
+                if (User().Length == 0)
+                {
+                    error = "Nextcloud 需要用户名来拼云端目录";
+                    return false;
+                }
+
+                if (server.IndexOf("/remote.php/dav/files/", StringComparison.OrdinalIgnoreCase) >= 0)
+                    baseUrl = server + "/";
+                else
+                    baseUrl = server + "/remote.php/dav/files/" + Uri.EscapeDataString(User()) + "/";
+            }
+            else
+            {
+                string server = (_server.Text ?? "").Trim();
+                Uri uri;
+                if (!Uri.TryCreate(server, UriKind.Absolute, out uri)
+                    || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                {
+                    error = "请填写完整的 WebDAV 目录地址";
+                    return false;
+                }
+                baseUrl = server;
+            }
+
+            baseUrl = baseUrl.TrimEnd('/') + "/";
+            if (baseUrl.EndsWith("/profile.json", StringComparison.OrdinalIgnoreCase))
+                baseUrl = baseUrl.Substring(0, baseUrl.Length - "/profile.json".Length);
+            if (!baseUrl.EndsWith("/")) baseUrl += "/";
+
+            folder = baseUrl.EndsWith("/EdgePad/", StringComparison.OrdinalIgnoreCase)
+                ? baseUrl
+                : baseUrl + "EdgePad/";
+            file = folder + "profile.json";
+            return true;
         }
 
         private Button MakeWebDavButton(string text, RoutedEventHandler click)
@@ -305,32 +467,36 @@ namespace EdgePad
 
         private void TestConnection()
         {
-            RunWebDav(async url =>
+            RunWebDav(async (folder, file) =>
             {
                 SetStatus("正在连接…", null);
-                bool exists = await WebDav.TestAsync(url, User(), Password());
-                SetStatus(exists ? "连接成功：云端文件已存在" : "连接成功：服务器可访问，云端还没有方案文件", true);
+                bool exists = await WebDav.TestAsync(file, User(), Password());
+                SetStatus(exists ? "连接成功：云端已有 EdgePad/profile.json" : "连接成功：服务器可访问，云端还没有方案", true);
             });
         }
 
         private void UploadLocal()
         {
-            RunWebDav(async url =>
+            RunWebDav(async (folder, file) =>
             {
-                SetStatus("正在上传…", null);
-                await UploadLocalAsync(url);
+                SetStatus("正在创建目录并上传…", null);
+                bool created = await WebDav.EnsureCollectionAsync(folder, User(), Password());
+                var profile = GestureProfile.FromSettings(_settings, LocalStamp());
+                profile.SavedAt = DateTime.UtcNow;
+                await WebDav.UploadAsync(file, User(), Password(), profile.ToJson());
+                SetStatus((created ? "已创建 EdgePad 文件夹并上传" : "已上传到云端") + "（" + profile.Bindings.Count + " 个动作）", true);
             });
         }
 
         private void DownloadRemote()
         {
-            RunWebDav(async url =>
+            RunWebDav(async (folder, file) =>
             {
                 SetStatus("正在下载…", null);
-                string json = await WebDav.DownloadAsync(url, User(), Password());
+                string json = await WebDav.DownloadAsync(file, User(), Password());
                 if (string.IsNullOrEmpty(json))
                 {
-                    SetStatus("云端还没有方案文件", false);
+                    SetStatus("云端还没有 EdgePad/profile.json", false);
                     return;
                 }
 
@@ -352,69 +518,78 @@ namespace EdgePad
 
         private void Sync()
         {
-            RunWebDav(async url =>
+            RunWebDav(async (folder, file) =>
             {
-                SetStatus("正在同步…", null);
-                string json = await WebDav.DownloadAsync(url, User(), Password());
+                SetStatus("正在检查云端…", null);
+                bool created = await WebDav.EnsureCollectionAsync(folder, User(), Password());
+                if (created)
+                {
+                    var fresh = GestureProfile.FromSettings(_settings, DateTime.UtcNow);
+                    await WebDav.UploadAsync(file, User(), Password(), fresh.ToJson());
+                    SetStatus("云端没有 EdgePad 文件夹，已创建并上传本地方案", true);
+                    return;
+                }
+
+                string json = await WebDav.DownloadAsync(file, User(), Password());
                 if (string.IsNullOrEmpty(json))
                 {
-                    await UploadLocalAsync(url);
+                    await UploadLocalAsync(folder, file);
+                    SetStatus("云端还没有方案，已上传本地方案", true);
                     return;
                 }
 
                 var remote = GestureProfile.Parse(json);
                 var local = GestureProfile.FromSettings(_settings, LocalStamp());
 
-                if (remote.SavedAt > local.SavedAt.AddSeconds(3))
+                if (GestureProfile.SameContent(local, remote))
                 {
-                    var answer = MessageBox.Show(this,
-                        "云端方案较新：\n\n云端 " + remote.SavedAt.ToLocalTime().ToString("g")
-                        + "\n本地 " + local.SavedAt.ToLocalTime().ToString("g")
-                        + "\n\n要用云端覆盖本地吗？（方案里的命令动作会照常执行）",
-                        "同步", MessageBoxButton.YesNo, MessageBoxImage.Question);
-                    if (answer == MessageBoxResult.Yes) ApplyProfile(remote, "已用云端方案覆盖本地");
-                    else SetStatus("已取消同步");
+                    SetStatus("云端与本地已是最新", true);
+                    return;
                 }
-                else if (local.SavedAt > remote.SavedAt.AddSeconds(3))
-                {
-                    await UploadLocalAsync(url);
-                }
-                else
-                {
-                    SetStatus("云端与本地已是最新（" + remote.SavedAt.ToLocalTime().ToString("g") + "）", true);
-                }
+
+                int adopted, kept;
+                var merged = GestureProfile.Merge(local, remote, out adopted, out kept);
+
+                merged.ApplyTo(_settings);
+                _settings.SaveWithTimestamp(DateTime.UtcNow);
+                try { var h = _onApplied; if (h != null) h(); } catch { }
+
+                if (!GestureProfile.SameContent(merged, remote))
+                    await WebDav.UploadAsync(file, User(), Password(), merged.ToJson());
+
+                string msg = adopted > 0 ? "已合并：采用云端 " + adopted + " 项" : "已合并";
+                if (kept > 0) msg += "，保留本地 " + kept + " 项冲突";
+                SetStatus(msg + "，并已同步", true);
             });
         }
 
-        private async Task UploadLocalAsync(string url)
+        private async Task UploadLocalAsync(string folder, string file)
         {
-            var profile = GestureProfile.FromSettings(_settings, LocalStamp());
-            await WebDav.UploadAsync(url, User(), Password(), profile.ToJson());
-            SetStatus("已上传到云端（" + profile.Bindings.Count + " 个动作）", true);
+            await WebDav.EnsureCollectionAsync(folder, User(), Password());
+            var profile = GestureProfile.FromSettings(_settings, DateTime.UtcNow);
+            await WebDav.UploadAsync(file, User(), Password(), profile.ToJson());
         }
 
-        private void RunWebDav(Func<string, Task> action)
+        private void RunWebDav(Func<string, string, Task> action)
         {
             if (_busy) return;
-            string url = (_url.Text ?? "").Trim();
-            Uri uri;
-            if (!Uri.TryCreate(url, UriKind.Absolute, out uri)
-                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            string folder, file, error;
+            if (!TryBuildTarget(out folder, out file, out error))
             {
-                SetStatus("请填写完整的 http(s) WebDAV 文件地址", false);
+                SetStatus(error, false);
                 return;
             }
 
             SaveCredentials();
             SetBusy(true);
-            _ = RunWebDavCore(url, action);
+            _ = RunWebDavCore(folder, file, action);
         }
 
-        private async Task RunWebDavCore(string url, Func<string, Task> action)
+        private async Task RunWebDavCore(string folder, string file, Func<string, string, Task> action)
         {
             try
             {
-                await action(url);
+                await action(folder, file);
             }
             catch (ProfileException ex)
             {
@@ -468,9 +643,13 @@ namespace EdgePad
         {
             try
             {
-                _settings.WebDavUrl = (_url.Text ?? "").Trim();
-                _settings.WebDavUser = (_user.Text ?? "").Trim();
-                _settings.WebDavPassword = Secret.Protect(_pass.Password ?? "");
+                _settings.WebDavPlatform = SelectedPlatform();
+                _settings.WebDavServer = (_server.Text ?? "").Trim();
+                _settings.WebDavUser = User();
+                _settings.WebDavPassword = Secret.Protect(Password());
+
+                string folder, file, error;
+                _settings.WebDavUrl = TryBuildTarget(out folder, out file, out error) ? file : "";
                 _settings.Save();
             }
             catch { }

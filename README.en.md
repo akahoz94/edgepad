@@ -54,7 +54,7 @@ a **double/triple tap** uses the corner action. The bottom-right corner sits ins
 - **Single instance**: double-clicking `EdgePad.exe` again does not open a second window — it brings the existing one (even if hidden in the tray) to the front
 - **One-click updates**: silently checks GitHub Releases 8 seconds after startup (can be turned off), or use the "Check for updates" button in the status bar; when a new version exists, one click downloads it, verifies SHA256, replaces the exe in place and restarts — settings and gesture mappings are kept
 - **Video mode**: no window guessing — a manual toggle in the tray menu, or bind the preset action "Video mode (on/off)" to any gesture. When on: bottom-edge left/right swipe = rewind / fast-forward, bottom-edge double tap = play/pause; every other gesture stays unchanged
-- **Config profiles**: the "Profile" button exports the current gesture mappings and thresholds to JSON, imports them back, and syncs over WebDAV (Jianguoyun, Nextcloud, ...); the WebDAV password is encrypted with Windows DPAPI on this machine
+- **Config profiles**: the "Profile" button exports gesture mappings / thresholds to JSON and imports them back. WebDAV sync supports picking a platform (Jianguoyun / Nextcloud / other), then just entering the account; a missing EdgePad folder is created automatically with `EdgePad/profile.json`. "Sync" merges per action, while upload / download overwrite; the WebDAV password is encrypted with Windows DPAPI on this machine
 - **Performance**: report handling P50 0.01 ms (P99 0.03 ms) · frame interval 8.0 ms / 125 Hz; a built-in UI-thread stall probe records who blocked it in the log
 
 ## Quick start
@@ -127,7 +127,7 @@ EdgePad.exe --scrollbench     # scroll / injection / logging timings
 EdgePad.exe --updatecheck     # query the latest GitHub Release (writes updatetest.txt)
 EdgePad.exe --videotest       # video-mode check: read the current media session, seek & pause once
 EdgePad.exe --profiletest     # profile check: import/export round-trip, validation, DPAPI
-EdgePad.exe --webdavtest URL  # WebDAV read/write check (overwrites the file at URL)
+EdgePad.exe --webdavtest URL  # WebDAV check: URL is the root; creates EdgePad/profile.json under it
 ```
 
 ## License

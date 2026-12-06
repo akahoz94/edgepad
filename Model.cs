@@ -179,7 +179,9 @@ namespace EdgePad
         public int Schema { get; set; }                         // 配置版本，用来做一次性迁移（0 = 老配置）
 
         // WebDAV 同步（密码用 DPAPI 加密后存）
-        public string WebDavUrl { get; set; } = "";
+        public string WebDavPlatform { get; set; } = "";      // jianguoyun / nextcloud / custom
+        public string WebDavServer { get; set; } = "";        // Nextcloud 服务器地址 / 自定义目录
+        public string WebDavUrl { get; set; } = "";           // 旧版的完整文件地址（迁移用）
         public string WebDavUser { get; set; } = "";
         public string WebDavPassword { get; set; } = "";
         public DateTime ProfileSavedAt { get; set; }            // 手势方案最后一次变化的时间（UTC）

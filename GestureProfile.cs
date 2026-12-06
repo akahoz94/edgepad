@@ -132,6 +132,115 @@ namespace EdgePad
             s.DragGain = Clamp(DragGain, 0.2, 3.0);
         }
 
+        public GestureProfile Clone()
+        {
+            var p = (GestureProfile)MemberwiseClone();
+            p.Bindings = new Dictionary<string, ActionSpec>(StringComparer.Ordinal);
+            if (Bindings != null)
+            {
+                foreach (var kv in Bindings)
+                    if (kv.Value != null) p.Bindings[kv.Key] = kv.Value.Clone();
+            }
+            return p;
+        }
+
+        /// <summary>
+        /// 合并两份方案：同一个动作两边都改过且不一样时保留本地（计入 kept）；
+        /// 一边还是默认值、另一边改过时采用改过的那边（采用云端时计入 adopted）。
+        /// 阈值等参数也按“本地改过就保留本地，否则跟云端”处理。
+        /// </summary>
+        public static GestureProfile Merge(GestureProfile local, GestureProfile remote, out int adopted, out int kept)
+        {
+            adopted = 0;
+            kept = 0;
+            if (local == null && remote == null) return null;
+            if (local == null) { adopted = remote.Bindings != null ? remote.Bindings.Count : 0; return remote.Clone(); }
+            if (remote == null) return local.Clone();
+
+            var defaults = FromSettings(Settings.CreateDefault(), DateTime.MinValue);
+            var merged = local.Clone();
+            merged.Bindings = new Dictionary<string, ActionSpec>(StringComparer.Ordinal);
+
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var kv in defaults.Bindings) keys.Add(kv.Key);
+            if (local.Bindings != null) foreach (var kv in local.Bindings) keys.Add(kv.Key);
+            if (remote.Bindings != null) foreach (var kv in remote.Bindings) keys.Add(kv.Key);
+
+            foreach (var key in keys)
+            {
+                ActionSpec l = null, r = null, d = null;
+                if (local.Bindings != null) local.Bindings.TryGetValue(key, out l);
+                if (remote.Bindings != null) remote.Bindings.TryGetValue(key, out r);
+                defaults.Bindings.TryGetValue(key, out d);
+
+                ActionSpec chosen;
+                if (l == null && r == null) chosen = d;
+                else if (l == null) { chosen = r; adopted++; }
+                else if (r == null) chosen = l;
+                else if (SameAction(l, r)) chosen = l;
+                else if (SameAction(l, d) && !SameAction(r, d)) { chosen = r; adopted++; }
+                else if (SameAction(r, d) && !SameAction(l, d)) chosen = l;
+                else { chosen = l; kept++; }
+
+                merged.Bindings[key] = chosen != null ? chosen.Clone() : Actions.None();
+            }
+
+            merged.Enabled = Pick(local.Enabled, remote.Enabled, defaults.Enabled);
+            merged.FreezeCursor = Pick(local.FreezeCursor, remote.FreezeCursor, defaults.FreezeCursor);
+            merged.SnapEdges = Pick(local.SnapEdges, remote.SnapEdges, defaults.SnapEdges);
+            merged.PalmGuard = Pick(local.PalmGuard, remote.PalmGuard, defaults.PalmGuard);
+            merged.TypingGuard = Pick(local.TypingGuard, remote.TypingGuard, defaults.TypingGuard);
+            merged.TypingPauseAll = Pick(local.TypingPauseAll, remote.TypingPauseAll, defaults.TypingPauseAll);
+            merged.SuppressEdgeTapClick = Pick(local.SuppressEdgeTapClick, remote.SuppressEdgeTapClick, defaults.SuppressEdgeTapClick);
+            merged.ShakeCursor = Pick(local.ShakeCursor, remote.ShakeCursor, defaults.ShakeCursor);
+
+            merged.BandL = Pick(local.BandL, remote.BandL, defaults.BandL);
+            merged.BandR = Pick(local.BandR, remote.BandR, defaults.BandR);
+            merged.BandT = Pick(local.BandT, remote.BandT, defaults.BandT);
+            merged.BandB = Pick(local.BandB, remote.BandB, defaults.BandB);
+            merged.PalmX0 = Pick(local.PalmX0, remote.PalmX0, defaults.PalmX0);
+            merged.PalmY0 = Pick(local.PalmY0, remote.PalmY0, defaults.PalmY0);
+
+            merged.Threshold = Pick(local.Threshold, remote.Threshold, defaults.Threshold);
+            merged.VolumeStep = Pick(local.VolumeStep, remote.VolumeStep, defaults.VolumeStep);
+            merged.BrightnessStep = Pick(local.BrightnessStep, remote.BrightnessStep, defaults.BrightnessStep);
+            merged.ScrollStep = Pick(local.ScrollStep, remote.ScrollStep, defaults.ScrollStep);
+            merged.TypingQuietMs = Pick(local.TypingQuietMs, remote.TypingQuietMs, defaults.TypingQuietMs);
+            merged.DragGain = Pick(local.DragGain, remote.DragGain, defaults.DragGain);
+
+            merged.SavedAt = DateTime.UtcNow;
+            return merged;
+        }
+
+        public static bool SameContent(GestureProfile a, GestureProfile b)
+        {
+            if (a == null || b == null) return false;
+            return FingerprintOf(a) == FingerprintOf(b);
+        }
+
+        private static string FingerprintOf(GestureProfile p)
+        {
+            var c = p.Clone();
+            c.SavedAt = DateTime.MinValue;
+            return c.ToJson();
+        }
+
+        private static bool SameAction(ActionSpec a, ActionSpec b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a == null || b == null) return false;
+            return string.Equals(a.Kind, b.Kind, StringComparison.Ordinal)
+                   && string.Equals(a.Value, b.Value, StringComparison.Ordinal)
+                   && a.Enabled == b.Enabled;
+        }
+
+        private static T Pick<T>(T local, T remote, T def) where T : IEquatable<T>
+        {
+            if (EqualityComparer<T>.Default.Equals(local, def)
+                && !EqualityComparer<T>.Default.Equals(remote, def)) return remote;
+            return local;
+        }
+
         public static GestureProfile Parse(string json)
         {
             GestureProfile p;
