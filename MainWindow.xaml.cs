@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -1007,12 +1008,49 @@ namespace EdgePad
 
         private void OnReset(object sender, RoutedEventArgs e)
         {
+            var answer = MessageBox.Show(this,
+                "恢复默认会清空当前的手势映射、阈值和手势开关，恢复为初始设置。\n\n"
+                + "WebDAV 同步配置、开机自启、托盘和更新设置会保留。\n\n"
+                + "恢复前会自动备份当前配置到 EdgePad 配置目录；也可以先点「方案 → 导出到文件」手动备份。\n\n"
+                + "确定恢复吗？",
+                "恢复默认设置", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            if (answer != MessageBoxResult.Yes) return;
+
+            // 先落盘，保证备份和恢复的是同一份当前配置
+            try { _engine.S.Save(); } catch { }
+
+            string backup = null;
+            try
+            {
+                string dir = Path.GetDirectoryName(Settings.Path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                backup = Path.Combine(dir, "settings-backup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json");
+                File.Copy(Settings.Path, backup, true);
+            }
+            catch { backup = null; }
+
+            var old = _engine.S;
+            var def = Settings.CreateDefault();
+
+            // 这些不是手势方案，恢复默认时保留，避免把 WebDAV 账号 / 机器偏好一起清掉
+            def.WebDavPlatform = old.WebDavPlatform;
+            def.WebDavServer = old.WebDavServer;
+            def.WebDavUrl = old.WebDavUrl;
+            def.WebDavUser = old.WebDavUser;
+            def.WebDavPassword = old.WebDavPassword;
+            def.StartWithWindows = old.StartWithWindows;
+            def.MinimizeToTray = old.MinimizeToTray;
+            def.AutoCheckUpdates = old.AutoCheckUpdates;
+            def.LastTab = old.LastTab;
+
             _engine.Reset();
-            _engine.S = Settings.CreateDefault();
+            _engine.S = def;
             ApplySettings();
             SetTab(_tab);
             _engine.S.Save();
-            OnNotify("已恢复默认设置");
+
+            OnNotify("已恢复默认设置（WebDAV 配置已保留）"
+                     + (backup != null ? "；原配置已备份到 " + Path.GetFileName(backup) : ""));
         }
 
         private void SetTab(string tab)
