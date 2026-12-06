@@ -103,6 +103,7 @@ namespace EdgePad
             new Preset { Id = "media.next", Name = "下一首",          Value = "MediaNext" },
             new Preset { Id = "media.play", Name = "播放 / 暂停",     Value = "MediaPlayPause" },
             new Preset { Id = "video.mode", Name = "视频模式（开/关）", Kind = "videomode", Value = "toggle" },
+            new Preset { Id = "numpad.mode", Name = "数字小键盘（开/关）", Kind = "numpad", Value = "toggle" },
             new Preset { Id = "tab.prev",   Name = "上一个标签",      Value = "Ctrl+Shift+Tab" },
             new Preset { Id = "tab.next",   Name = "下一个标签",      Value = "Ctrl+Tab" },
             new Preset { Id = "nav.back",   Name = "后退",            Value = "Alt+Left" },
@@ -159,6 +160,13 @@ namespace EdgePad
         public bool VideoImmersive { get; set; }               // 视频模式二级开关：全板沉浸锁（屏蔽中央区单指光标）
         public bool VideoStatusBadge { get; set; } = true;     // 视频模式激活时在屏幕右上角显示低透明度状态角标
         public string VideoPlayerPreset { get; set; } = "auto"; // auto / browser / potplayer / vlc / mpv / generic
+        public double NumpadMargin { get; set; } = 0.09;       // 数字小键盘外圈防误触留白比例（默认 9%）
+        public bool NumpadRightAlign { get; set; }             // 数字小键盘右利手模式（有效区靠右占 75% 宽度）
+        public bool NumpadSound { get; set; } = true;          // 数字小键盘按键轻触微音效
+        public bool NumpadHotkey { get; set; } = true;         // 数字小键盘全局兜底快捷键（Alt+N）
+        public bool NumpadAutoDim { get; set; } = true;        // 30 秒无操作自动降低悬浮窗透明度
+        public bool NumpadAutoExit { get; set; }               // 30 秒无操作自动退出小键盘模式
+        public bool NumpadTypingExit { get; set; } = true;     // 回归物理键盘连续打字自动退出小键盘模式
         public bool Enabled { get; set; } = true;
         public bool FreezeCursor { get; set; } = true;
         public int Threshold { get; set; } = 90;

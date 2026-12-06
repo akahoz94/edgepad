@@ -309,6 +309,7 @@ namespace EdgePad
                 case "windowmax":
                 case "syslock":
                 case "videomode":
+                case "numpad":
                     break;
                 default:
                     c.Kind = "none";

@@ -793,6 +793,155 @@ namespace EdgePad
                 },
                 "播放器策略或 OEM 快捷键映射异常");
 
+            // NP1 数字小键盘 5×4 网格命中（含双宽 0、双高回车、中心锚点 5、外圈留白死区与右利手布局）
+            CheckBool(sb, "数字小键盘 5×4 命中与外圈防误触留白",
+                () =>
+                {
+                    var s = Settings.CreateDefault();
+                    s.NumpadMargin = 0.10;
+                    s.NumpadRightAlign = false;
+                    // 外圈留白区必须返回 null
+                    if (NumpadMode.HitTest(0.05, 0.50, s) != null) return false;
+                    if (NumpadMode.HitTest(0.95, 0.50, s) != null) return false;
+                    if (NumpadMode.HitTest(0.50, 0.04, s) != null) return false;
+                    if (NumpadMode.HitTest(0.50, 0.96, s) != null) return false;
+                    // 7 (0,0), 5 (1,1), back (4,0), 0 (0..1, 3), enter (4, 2..3), dot (2,3)
+                    var k7 = NumpadMode.HitTest(0.18, 0.20, s);
+                    var k5 = NumpadMode.HitTest(0.34, 0.40, s);
+                    var kBack = NumpadMode.HitTest(0.82, 0.20, s);
+                    var k0a = NumpadMode.HitTest(0.18, 0.80, s);
+                    var k0b = NumpadMode.HitTest(0.34, 0.80, s);
+                    var kEnt1 = NumpadMode.HitTest(0.82, 0.60, s);
+                    var kEnt2 = NumpadMode.HitTest(0.82, 0.80, s);
+                    var kDot = NumpadMode.HitTest(0.50, 0.80, s);
+                    if (k7?.Id != "7" || k5?.Id != "5" || !k5.IsAnchor || kBack?.Id != "back") return false;
+                    if (k0a?.Id != "0" || k0b?.Id != "0" || kEnt1?.Id != "enter" || kEnt2?.Id != "enter" || kDot?.Id != "dot") return false;
+                    // 右利手靠右布局：左侧 0.15 处应为空，右侧 0.28 处应命中 7
+                    s.NumpadRightAlign = true;
+                    return NumpadMode.HitTest(0.15, 0.20, s) == null && NumpadMode.HitTest(0.28, 0.20, s)?.Id == "7";
+                },
+                "5×4 网格坐标映射或留白死区异常");
+
+            // NP2 数字小键盘：抬指确认 + 滑偏修正 + 外圈取消 + 退格长按连发 + 双指滚动放行 + 三指轻拍退出
+            {
+                var committed = new List<string>();
+                Action<string, string> rec = (id, lbl) => committed.Add(id);
+                NumpadMode.KeyCommitted += rec;
+                NumpadMode.Set(true);
+                try
+                {
+                    long t = 1000;
+                    Play(e =>
+                    {
+                        e.S.NumpadMargin = 0.10;
+                        e.S.NumpadRightAlign = false;
+
+                        // 1) 落到 5，滑偏修正到 8，抬指应只提交 8
+                        Feed(e, 1, (int)(0.34 * MAX_X), (int)(0.40 * MAX_Y)); t += 20;
+                        Feed(e, 1, (int)(0.34 * MAX_X), (int)(0.20 * MAX_Y)); t += 20;
+                        Feed(e, 0, 0, 0); t += 50;
+
+                        // 2) 落到 5，滑到外圈留白区松手应取消（不提交）
+                        Feed(e, 1, (int)(0.34 * MAX_X), (int)(0.40 * MAX_Y)); t += 20;
+                        Feed(e, 1, (int)(0.03 * MAX_X), (int)(0.40 * MAX_Y)); t += 20;
+                        Feed(e, 0, 0, 0); t += 50;
+
+                        // 3) 长按退格 > 400ms 自动连发（且抬指不额外多发）
+                        int bx = (int)(0.82 * MAX_X), by = (int)(0.20 * MAX_Y);
+                        for (int i = 0; i < 12; i++) { Feed(e, 1, bx, by); t += 50; }
+                        Feed(e, 0, 0, 0); t += 50;
+
+                        // 4) 落到 1 后转双指（滚动逃生舱）：取消单指，不提交 1
+                        Feed(e, 1, (int)(0.18 * MAX_X), (int)(0.60 * MAX_Y)); t += 20;
+                        e.OnSample(new List<Contact>
+                        {
+                            new Contact { Id = 0, X = 600, Y = 500 },
+                            new Contact { Id = 1, X = 800, Y = 500 }
+                        }, 2, MAX_X, MAX_Y); t += 30;
+                        Feed(e, 0, 0, 0); t += 50;
+
+                        // 5) 三指轻拍退出小键盘模式
+                        e.OnSample(new List<Contact>
+                        {
+                            new Contact { Id = 0, X = 600, Y = 600 },
+                            new Contact { Id = 1, X = 800, Y = 600 },
+                            new Contact { Id = 2, X = 1000, Y = 600 }
+                        }, 3, MAX_X, MAX_Y); t += 60;
+                        Feed(e, 0, 0, 0);
+                    }, null, () => t, true);
+
+                    int backCount = 0;
+                    foreach (var k in committed) if (k == "back") backCount++;
+                    CheckBool(sb, "数字小键盘滑偏修正/外圈取消/退格连发/双指取消/三指退出",
+                        () => committed.Count >= 3 && committed[0] == "8" && !committed.Contains("5")
+                           && !committed.Contains("1") && backCount >= 2 && !NumpadMode.On,
+                        "实际提交=" + string.Join(",", committed) + " On=" + NumpadMode.On);
+                }
+                finally
+                {
+                    NumpadMode.KeyCommitted -= rec;
+                    NumpadMode.Set(false);
+                }
+            }
+
+            // NP3 数字小键盘：动作绑定切换 + 顶边缘横划退出 + 优先级高于边缘手势
+            {
+                NumpadMode.Set(false);
+                try
+                {
+                    var spec = Actions.FromPreset("numpad.mode");
+                    CheckBool(sb, "数字小键盘动作预设 Kind=numpad",
+                        () => spec.Kind == "numpad" && spec.Value == "toggle",
+                        "Kind=" + spec.Kind + " Value=" + spec.Value);
+
+                    long t = 2000;
+                    var fired = Play(e =>
+                    {
+                        e.S.NumpadMargin = 0.10;
+                        NumpadMode.Set(true);
+                        // 在左边缘上滑（正常应触发音量+），小键盘模式下不应触发边缘手势
+                        Feed(e, 1, 40, 700); t += 20;
+                        Feed(e, 1, 40, 500); t += 20;
+                        Feed(e, 0, 0, 0); t += 50;
+
+                        // 顶边缘留白区横向划出应退出小键盘模式
+                        Feed(e, 1, (int)(0.20 * MAX_X), (int)(0.04 * MAX_Y)); t += 20;
+                        Feed(e, 1, (int)(0.55 * MAX_X), (int)(0.04 * MAX_Y)); t += 20;
+                        Feed(e, 0, 0, 0);
+                    }, s => { }, () => t, true);
+
+                    CheckBool(sb, "数字小键盘优先级高于边缘手势且支持顶边缘横划退出",
+                        () => fired.Count == 0 && !NumpadMode.On,
+                        "fired=" + fired.Count + " On=" + NumpadMode.On);
+
+                    // 智能防遗忘：物理键盘连续打字自动退出 + 30 秒无操作自动淡出
+                    var cfg = Settings.CreateDefault();
+                    cfg.NumpadTypingExit = true;
+                    cfg.NumpadAutoDim = true;
+                    cfg.NumpadAutoExit = false;
+                    NumpadMode.Set(true);
+                    long kt = Environment.TickCount64 + 500;
+                    for (int i = 0; i < 4; i++) { NumpadMode.OnPhysicalKeystroke(kt, cfg); kt += 100; }
+                    bool typingExited = !NumpadMode.On;
+
+                    bool sawDimmed = false;
+                    Action<NumpadVisualState> onVis = st => { if (st != null && st.Dimmed) sawDimmed = true; };
+                    NumpadMode.StateUpdated += onVis;
+                    try
+                    {
+                        NumpadMode.Set(true);
+                        long idleNow = Environment.TickCount64 + 31000;
+                        NumpadMode.Tick(idleNow, cfg, true);
+                    }
+                    finally { NumpadMode.StateUpdated -= onVis; }
+
+                    CheckBool(sb, "数字小键盘智能防遗忘（键盘打字退出 + 30s 自动淡出）",
+                        () => typingExited && sawDimmed,
+                        "typingExited=" + typingExited + " sawDimmed=" + sawDimmed);
+                }
+                finally { NumpadMode.Set(false); }
+            }
+
             // BU7 浏览器窗口标题识别站点（B站 [ / ] 切集、YouTube Shift+N/P、腾讯视频识别）
             CheckBool(sb, "浏览器站点标题识别与 B 站切集键",
                 () =>

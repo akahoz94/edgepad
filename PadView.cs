@@ -17,6 +17,11 @@ namespace EdgePad
         public double VideoBand = 0.15;
         public bool VideoImmersive;
 
+        // 数字小键盘预览
+        public bool NumpadPreview;
+        public double NumpadMargin = 0.09;
+        public bool NumpadRightAlign;
+
         // 右下角常驻防误触区（归一化）
         public bool PalmOn = true;
         public double PalmX0 = 0.72, PalmY0 = 0.62;
@@ -169,6 +174,12 @@ namespace EdgePad
                 dc.DrawLine(gridPen, new Point(_pad.X, y), new Point(_pad.Right, y));
             }
 
+            if (NumpadPreview)
+            {
+                DrawNumpadPreview(dc);
+            }
+            else
+            {
             // 四条边缘带（整板）
             double curL = VideoPreview ? ClampVideoBand(VideoBand) : BandL;
             double curR = VideoPreview ? ClampVideoBand(VideoBand) : BandR;
@@ -251,6 +262,7 @@ namespace EdgePad
                 if (pz.Width >= 56 && pz.Height >= 24)
                     DrawLabel(dc, "常驻防误触", new Point(pz.X + 7, pz.Y + 5), 10.5, PalmLabel);
             }
+            }
 
             // 渐变淡出轨迹
             if (ShowTrails)
@@ -282,13 +294,20 @@ namespace EdgePad
             }
 
             // 悬停或拖动边界线时，弹出宽度百分比小气泡
-            if (hot >= 0 && hot <= 3)
+            int hotBadge = _drag >= 0 ? _drag : _hover;
+            if (!NumpadPreview && hotBadge >= 0 && hotBadge <= 3)
             {
+                double curL = VideoPreview ? ClampVideoBand(VideoBand) : BandL;
+                double curR = VideoPreview ? ClampVideoBand(VideoBand) : BandR;
+                double curT = VideoPreview ? ClampVideoBand(VideoBand) : BandT;
+                double curB = VideoPreview ? ClampVideoBand(VideoBand) : BandB;
+                double bl = _pad.Width * curL, br = _pad.Width * curR;
+                double bt = _pad.Height * curT, bb = _pad.Height * curB;
                 double val = VideoPreview ? ClampVideoBand(VideoBand)
-                           : (hot == 0 ? BandL : hot == 1 ? BandT : hot == 2 ? BandR : BandB);
-                Point anchor = hot == 0 ? new Point(_pad.Left + bl + 26, _pad.Y + _pad.Height * 0.5)
-                             : hot == 2 ? new Point(_pad.Right - br - 26, _pad.Y + _pad.Height * 0.5)
-                             : hot == 1 ? new Point(_pad.X + _pad.Width * 0.5, _pad.Top + bt + 18)
+                           : (hotBadge == 0 ? BandL : hotBadge == 1 ? BandT : hotBadge == 2 ? BandR : BandB);
+                Point anchor = hotBadge == 0 ? new Point(_pad.Left + bl + 26, _pad.Y + _pad.Height * 0.5)
+                             : hotBadge == 2 ? new Point(_pad.Right - br - 26, _pad.Y + _pad.Height * 0.5)
+                             : hotBadge == 1 ? new Point(_pad.X + _pad.Width * 0.5, _pad.Top + bt + 18)
                              : new Point(_pad.X + _pad.Width * 0.5, _pad.Bottom - bb - 18);
                 DrawBadge(dc, Pct(val), anchor);
             }
@@ -297,6 +316,55 @@ namespace EdgePad
 
             // 外框描边在最顶层，干净利落
             dc.DrawRoundedRectangle(null, new Pen(PadStroke, 1.2), _pad, 13, 13);
+        }
+
+        private void DrawNumpadPreview(DrawingContext dc)
+        {
+            var tmp = new Settings { NumpadMargin = NumpadMargin, NumpadRightAlign = NumpadRightAlign };
+            double x0, y0, x1, y1;
+            NumpadMode.GetActiveRect(tmp, out x0, out y0, out x1, out y1);
+
+            double ax = _pad.X + x0 * _pad.Width;
+            double ay = _pad.Y + y0 * _pad.Height;
+            double aw = (x1 - x0) * _pad.Width;
+            double ah = (y1 - y0) * _pad.Height;
+
+            var zonePen = new Pen(CornerEdge, 1.1) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) };
+            dc.DrawRoundedRectangle(null, zonePen, new Rect(ax - 3, ay - 3, aw + 6, ah + 6), 8, 8);
+
+            if (_pad.Width >= 260 && ay - _pad.Top >= 18)
+                DrawCenteredLabel(dc, "外圈留白防误触 · 5×4 数字小键盘（抬指上屏 / 滑出取消）",
+                                  new Point(_pad.X + _pad.Width * 0.5, _pad.Top + (ay - _pad.Top) * 0.5), 10, VideoSubText);
+
+            double cellW = aw / NumpadMode.Columns;
+            double cellH = ah / NumpadMode.Rows;
+            double gap = Math.Max(3, Math.Min(6, _pad.Width * 0.01));
+
+            var keyBg = NewBrush(0xCC, 0x1A, 0x1D, 0x2B);
+            var opBg = NewBrush(0xCC, 0x16, 0x18, 0x25);
+            var keyPen = new Pen(NewBrush(0xFF, 0x2E, 0x33, 0x4B), 1.0);
+            var anchorPen = new Pen(CornerEdge, 1.4);
+
+            for (int i = 0; i < NumpadMode.Keys.Length; i++)
+            {
+                var k = NumpadMode.Keys[i];
+                var r = new Rect(ax + k.Col * cellW + gap * 0.5,
+                                 ay + k.Row * cellH + gap * 0.5,
+                                 Math.Max(6, k.ColSpan * cellW - gap),
+                                 Math.Max(6, k.RowSpan * cellH - gap));
+                dc.DrawRoundedRectangle(k.IsAnchor ? VideoFocalFill : (k.IsOperator ? opBg : keyBg),
+                                        k.IsAnchor ? anchorPen : keyPen, r, 7, 7);
+
+                if (_pad.Width >= 180)
+                {
+                    double fontSize = _pad.Width >= 320 ? (k.Label.Length > 2 ? 11.5 : 14) : 10;
+                    double cy = r.Y + r.Height * 0.5 - (!string.IsNullOrEmpty(k.SubLabel) && _pad.Width >= 320 ? 6 : 0);
+                    DrawCenteredLabel(dc, k.Label, new Point(r.X + r.Width * 0.5, cy), fontSize,
+                                      k.IsAnchor ? VideoAccentText : (k.IsOperator ? BandEdgeHot : VideoText));
+                    if (!string.IsNullOrEmpty(k.SubLabel) && _pad.Width >= 320)
+                        DrawCenteredLabel(dc, k.SubLabel, new Point(r.X + r.Width * 0.5, r.Y + r.Height * 0.5 + 9), 9.5, VideoSubText);
+                }
+            }
         }
 
         private static void DrawBandLine(DrawingContext dc, Point a, Point b, bool hot)

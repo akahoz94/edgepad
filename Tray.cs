@@ -11,15 +11,19 @@ namespace EdgePad
         private readonly WF.NotifyIcon _icon;
         private readonly WF.ToolStripMenuItem _enabled;
         private readonly WF.ToolStripMenuItem _video;
+        private readonly WF.ToolStripMenuItem _numpad;
         private readonly WF.ToolStripMenuItem _mini;
         private readonly WF.ToolStripMenuItem _update;
         private readonly WF.ToolStripMenuItem _autoUpdate;
+        private readonly Icon _normalIcon;
+        private Icon _numpadIcon;
 
         public event Action OpenClicked;
         public event Action MiniClicked;
         public event Action UpdateClicked;
         public event Action AutoUpdateToggled;
         public event Action VideoModeClicked;
+        public event Action NumpadModeClicked;
         public event Action EnabledToggled;
         public event Action ExitClicked;
 
@@ -40,6 +44,11 @@ namespace EdgePad
                 Checked = false,
                 CheckOnClick = false
             };
+            _numpad = new WF.ToolStripMenuItem("数字小键盘 (Alt+N)", null, (s, e) => { var h = NumpadModeClicked; if (h != null) h(); })
+            {
+                Checked = false,
+                CheckOnClick = false
+            };
             _update = new WF.ToolStripMenuItem("检查更新…", null, (s, e) => { var h = UpdateClicked; if (h != null) h(); });
             _autoUpdate = new WF.ToolStripMenuItem("自动检查更新", null, (s, e) => { var h = AutoUpdateToggled; if (h != null) h(); })
             {
@@ -55,12 +64,14 @@ namespace EdgePad
             menu.Items.Add(new WF.ToolStripSeparator());
             menu.Items.Add(_enabled);
             menu.Items.Add(_video);
+            menu.Items.Add(_numpad);
             menu.Items.Add(new WF.ToolStripSeparator());
             menu.Items.Add(new WF.ToolStripMenuItem("退出 EdgePad", null, (s, e) => { var h = ExitClicked; if (h != null) h(); }));
 
+            _normalIcon = LoadIcon();
             _icon = new WF.NotifyIcon
             {
-                Icon = LoadIcon(),
+                Icon = _normalIcon,
                 Text = "EdgePad · 触控板边缘手势",
                 Visible = true,
                 ContextMenuStrip = menu
@@ -93,6 +104,7 @@ namespace EdgePad
         }
 
         private bool _videoOn;
+        private bool _numpadOn;
         private BatteryInfo _lastBattery;
 
         public void SetVideoMode(bool on)
@@ -100,6 +112,58 @@ namespace EdgePad
             _videoOn = on;
             try { _video.Checked = on; } catch { }
             RefreshTrayText();
+        }
+
+        public void SetNumpadMode(bool on)
+        {
+            _numpadOn = on;
+            try
+            {
+                _numpad.Checked = on;
+                if (on)
+                {
+                    if (_numpadIcon == null) _numpadIcon = BuildNumpadIcon();
+                    if (_numpadIcon != null) _icon.Icon = _numpadIcon;
+                }
+                else
+                {
+                    _icon.Icon = _normalIcon;
+                }
+            }
+            catch { }
+            RefreshTrayText();
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
+        private static Icon BuildNumpadIcon()
+        {
+            try
+            {
+                using (var bmp = new Bitmap(32, 32))
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    using (var bg = new SolidBrush(Color.FromArgb(0xFF, 0x0E, 0xA5, 0xE9)))
+                    using (var pen = new Pen(Color.FromArgb(0xFF, 0xE0, 0xF2, 0xFE), 2f))
+                    {
+                        g.FillRectangle(bg, 2, 2, 28, 28);
+                        g.DrawRectangle(pen, 2, 2, 28, 28);
+                    }
+                    using (var font = new Font("Segoe UI", 10.5f, System.Drawing.FontStyle.Bold, GraphicsUnit.Pixel))
+                    using (var fg = new SolidBrush(Color.White))
+                    using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                    {
+                        g.DrawString("123", font, fg, new RectangleF(0, 1, 32, 30), sf);
+                    }
+                    IntPtr hIcon = bmp.GetHicon();
+                    try { return (Icon)Icon.FromHandle(hIcon).Clone(); }
+                    finally { DestroyIcon(hIcon); }
+                }
+            }
+            catch { return null; }
         }
 
         public void SetBattery(BatteryInfo info)
@@ -113,7 +177,9 @@ namespace EdgePad
             try
             {
                 string text;
-                if (_videoOn)
+                if (_numpadOn)
+                    text = "EdgePad · 数字小键盘已开启（Alt+N 退出）";
+                else if (_videoOn)
                     text = "EdgePad · 视频模式已开启";
                 else if (_lastBattery == null)
                     text = "EdgePad · 触控板边缘手势";
@@ -133,8 +199,8 @@ namespace EdgePad
 
         public void Dispose()
         {
-            try { _icon.Visible = false; _icon.Dispose(); }
-            catch { }
+            try { _icon.Visible = false; _icon.Dispose(); } catch { }
+            try { if (_numpadIcon != null) { _numpadIcon.Dispose(); _numpadIcon = null; } } catch { }
         }
     }
 }

@@ -24,6 +24,9 @@ namespace EdgePad
         private const int WM_LBUTTONDOWN = 0x0201;
         private const int WM_LBUTTONUP = 0x0202;
         private const int WM_LBUTTONDBLCLK = 0x0203;
+        private const int WM_RBUTTONDOWN = 0x0204;
+        private const int WM_RBUTTONUP = 0x0205;
+        private const int WM_RBUTTONDBLCLK = 0x0206;
         private const uint WM_QUIT = 0x0012;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -81,6 +84,7 @@ namespace EdgePad
         private static Thread _thread;
         private static int _threadId;
         private static long _suppressUntilMs;
+        private static long _freezeUntilMs;
         private static int _swallowed;
         private static long _installMs = -1;
         private static long _startAt = -1;
@@ -174,6 +178,25 @@ namespace EdgePad
 
         public static void Disarm() { Volatile.Write(ref _suppressUntilMs, 0L); }
 
+        /// <summary>
+        /// 在随后 ms 毫秒内冻结光标移动并吞掉左右键点击（用于数字小键盘单指触控期间）。
+        /// 仅在触控板单指活跃时持续刷新短窗口，抬手后迅速到期，不干扰外接鼠标。
+        /// </summary>
+        public static void FreezePointer(int ms)
+        {
+            EnsureInstalled();
+            long until = Environment.TickCount64 + Math.Max(0, ms);
+            Volatile.Write(ref _freezeUntilMs, until);
+            if (until > Volatile.Read(ref _suppressUntilMs))
+                Volatile.Write(ref _suppressUntilMs, until);
+        }
+
+        /// <summary>立即解除光标移动冻结（例如双指滚动或退出小键盘模式）。</summary>
+        public static void DisarmPointerFreeze()
+        {
+            Volatile.Write(ref _freezeUntilMs, 0L);
+        }
+
         private static void Raise(string s)
         {
             var h = Log;
@@ -185,21 +208,33 @@ namespace EdgePad
             if (nCode >= 0)
             {
                 int msg = wParam.ToInt32();
+                long now = Environment.TickCount64;
                 if (msg == WM_MOUSEMOVE)
                 {
+                    if (now <= Volatile.Read(ref _freezeUntilMs))
+                    {
+                        _swallowed++;
+                        return new IntPtr(1);   // 小键盘单指活跃期冻结光标移动
+                    }
                     var cb = MouseMoved;
                     if (cb != null)
                     {
                         int x = Marshal.ReadInt32(lParam, 0);
                         int y = Marshal.ReadInt32(lParam, 4);
-                        cb(x, y, Environment.TickCount64);
+                        cb(x, y, now);
                     }
                 }
                 else if ((msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK)
-                    && Environment.TickCount64 <= Volatile.Read(ref _suppressUntilMs))
+                    && now <= Volatile.Read(ref _suppressUntilMs))
                 {
                     _swallowed++;
                     return new IntPtr(1);   // 吞掉
+                }
+                else if ((msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_RBUTTONDBLCLK)
+                    && now <= Volatile.Read(ref _freezeUntilMs))
+                {
+                    _swallowed++;
+                    return new IntPtr(1);   // 小键盘单指活跃期吞掉右键误触
                 }
             }
             return CallNextHookEx(_hook, nCode, wParam, lParam);

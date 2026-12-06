@@ -93,7 +93,12 @@ namespace EdgePad
         private long _lastKeyMs;
         private long _downAtMs, _lastSampleMs;
 
-        public void NotifyKeystroke() { _lastKeyMs = Now(); }
+        public void NotifyKeystroke()
+        {
+            long now = Now();
+            _lastKeyMs = now;
+            if (NumpadMode.On) NumpadMode.OnPhysicalKeystroke(now, S);
+        }
 
         public bool DebugDown { get { return _down; } }
         public double DebugSy { get { return _sy; } }
@@ -261,7 +266,7 @@ namespace EdgePad
             var spec = S.Get(key);
             if (spec == null || !spec.Enabled || spec.Kind == "none") return false;
             if (spec.Kind == "windowcycle" || spec.Kind == "windowmax" || spec.Kind == "windowdrag"
-                || spec.Kind == "mousedrag" || spec.Kind == "syslock") return true;
+                || spec.Kind == "mousedrag" || spec.Kind == "syslock" || spec.Kind == "numpad") return true;
             return !string.IsNullOrEmpty(spec.Value);
         }
 
@@ -280,6 +285,7 @@ namespace EdgePad
         {
             long now = Now();
             TryFirePendingDouble(now);
+            if (NumpadMode.On) NumpadMode.Tick(now, S, DryRun);
             if (VideoMode.On) VideoMode.Tick(now, DryRun);
             if (now - _lastSampleMs <= 80) return;
             if (_twoActive) FinishTwo(_lastSampleMs);
@@ -353,6 +359,22 @@ namespace EdgePad
         public void OnSample(List<Contact> contacts, int cc, int maxX, int maxY)
         {
             long now = Now();
+
+            // 数字小键盘模式：最高优先级拦截（高于视频模式与边缘手势，且不受右下角 PalmGuard 与自身按键 TypingGuard 干扰）
+            if (NumpadMode.On)
+            {
+                if (!S.Enabled)
+                {
+                    NumpadMode.Set(false);
+                    return;
+                }
+                if (_down || _fiveActive || _threeActive) Reset();
+                if (_dragging) EndDrag();
+                if (_threeDragging) EndThreeDrag();
+                _lastSampleMs = now;
+                NumpadMode.HandleSample(contacts, cc, maxX, maxY, now, S, DryRun);
+                return;
+            }
 
             // 打字期间整体暂停：全板都可能被手掌碰到，此时不接受任何新手势
             if (S.TypingGuard && S.TypingPauseAll && now - _lastKeyMs < S.TypingQuietMs)
@@ -1117,6 +1139,14 @@ namespace EdgePad
                 return;
             }
 
+            if (spec.Kind == "numpad")
+            {
+                NumpadMode.Toggle("手势切换");
+                Trace?.Invoke("动作 " + key + " = " + spec.Display + " -> 数字小键盘" + (NumpadMode.On ? "开" : "关"));
+                Notify?.Invoke(NumpadMode.On ? "数字小键盘：开（5×4 触控板小键盘已激活）" : "数字小键盘：关（恢复日常手势）");
+                return;
+            }
+
             if (spec.Kind == "none" || string.IsNullOrEmpty(spec.Value))
             {
                 if (!quiet) Trace?.Invoke("动作 " + key + " 未设置");
@@ -1396,6 +1426,7 @@ namespace EdgePad
 
         public void Shutdown()
         {
+            if (NumpadMode.On) NumpadMode.Set(false);
             EndDrag();
             EndThreeDrag();
             Reset();
@@ -1424,6 +1455,8 @@ namespace EdgePad
             m["MediaNext"] = 0xB0; m["MediaPrev"] = 0xB1; m["MediaPlayPause"] = 0xB3;
             m[","] = 0xBC; m["."] = 0xBE; m["["] = 0xDB; m["]"] = 0xDD;
             m["-"] = 0xBD; m["="] = 0xBB; m["/"] = 0xBF; m[";"] = 0xBA; m["'"] = 0xDE; m["\\"] = 0xDC;
+            for (int i = 0; i < 10; i++) m["Num" + i] = (ushort)(0x60 + i);
+            m["NumMultiply"] = 0x6A; m["NumAdd"] = 0x6B; m["NumSubtract"] = 0x6D; m["NumDecimal"] = 0x6E; m["NumDivide"] = 0x6F;
             for (int i = 1; i <= 12; i++) m["F" + i] = (ushort)(0x70 + i - 1);
             return m;
         }
@@ -1470,6 +1503,25 @@ namespace EdgePad
             var batch = BuildChord(spec);
             if (batch == null) return false;
             Injector.Post(batch);
+            return true;
+        }
+
+        /// <summary>直接注入 Unicode 字符（不受 NumLock 与中文输入法全角标点影响，如小数点 '.'）。</summary>
+        public static bool SendUnicodeChar(char ch)
+        {
+            var down = new Native.INPUT();
+            down.type = 1;
+            down.u.ki.wVk = 0;
+            down.u.ki.wScan = ch;
+            down.u.ki.dwFlags = 0x0004u; // KEYEVENTF_UNICODE
+
+            var up = new Native.INPUT();
+            up.type = 1;
+            up.u.ki.wVk = 0;
+            up.u.ki.wScan = ch;
+            up.u.ki.dwFlags = 0x0004u | 0x0002u; // KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+
+            Injector.Post(new[] { down, up });
             return true;
         }
 

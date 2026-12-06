@@ -165,11 +165,12 @@
           <!-- 分段式 Tab 容器 -->
           <Border DockPanel.Dock="Top" Background="#0C0D13" BorderBrush="{StaticResource LineSubtle}"
                   BorderThickness="1" CornerRadius="11" Padding="3" Margin="0,0,0,12">
-            <UniformGrid Columns="4">
+            <UniformGrid Columns="5">
               <Button x:Name="TabEdge" Content="边缘滑动" Style="{StaticResource TabButton}" Margin="0,0,1,0"/>
               <Button x:Name="TabTap" Content="边缘点击" Style="{StaticResource TabButton}" Margin="1,0"/>
               <Button x:Name="TabPad" Content="全板手势" Style="{StaticResource TabButton}" Margin="1,0"/>
-              <Button x:Name="TabVideo" Content="视频模式" Style="{StaticResource TabButton}" Margin="1,0,0,0"/>
+              <Button x:Name="TabVideo" Content="视频模式" Style="{StaticResource TabButton}" Margin="1,0"/>
+              <Button x:Name="TabNumpad" Content="小键盘" Style="{StaticResource TabButton}" Margin="1,0,0,0"/>
             </UniformGrid>
           </Border>
 
@@ -192,6 +193,9 @@
     <Border Grid.Row="2" Background="#0E0F16" BorderBrush="{StaticResource LineSubtle}" BorderThickness="0,1,0,0" Padding="22,8">
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock x:Name="TxtNumpadMode" Text="● 数字小键盘" Foreground="#38BDF8" FontSize="11"
+                     VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed"
+                     ToolTip="5×4 触控板数字小键盘已激活 · 三指轻拍或 Alt+N 随时退出"/>
           <TextBlock x:Name="TxtVideoMode" Text="● 视频模式" Foreground="{StaticResource AccentLight}" FontSize="11"
                      VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed"
                      ToolTip="9 分区观影交互已激活 · 右上角双击可随时退出"/>

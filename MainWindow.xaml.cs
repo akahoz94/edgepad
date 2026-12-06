@@ -47,6 +47,14 @@ namespace EdgePad
         private bool _startHidden;
         private bool _reallyExit;
         private bool _trayTipShown;
+        private const int WM_HOTKEY = 0x0312;
+        private const int HOTKEY_NUMPAD = 0xE101;
+        private const uint MOD_ALT = 0x0001;
+        private const uint MOD_NOREPEAT = 0x4000;
+        private const uint VK_N = 0x4E;
+        private bool _numpadHotkeyRegistered;
+        private IntPtr _mainHwnd;
+
         private bool _exiting;
         private int _maxContacts, _maxContactCount, _mismatchLogged;
         private UpdateInfo _pendingUpdate;
@@ -80,6 +88,9 @@ namespace EdgePad
             VideoMode.WarmUp();
             VideoMode.Changed += OnVideoModeChanged;
             VideoMode.Feedback += OnVideoFeedback;
+            NumpadMode.Changed += OnNumpadModeChanged;
+            NumpadMode.StateUpdated += OnNumpadStateUpdated;
+            NumpadMode.KeyCommitted += OnNumpadKeyCommitted;
             LogTrace("== EdgePad 启动 ==");
 
             ApplySettings();
@@ -87,7 +98,9 @@ namespace EdgePad
             TabTap.Click += (s, e) => SetTab("tap");
             TabPad.Click += (s, e) => SetTab("pad");
             TabVideo.Click += (s, e) => SetTab("video");
-            SetTab(_engine.S.LastTab == "video" ? "video"
+            TabNumpad.Click += (s, e) => SetTab("numpad");
+            SetTab(_engine.S.LastTab == "numpad" ? "numpad"
+                 : _engine.S.LastTab == "video" ? "video"
                  : _engine.S.LastTab == "pad" ? "pad"
                  : _engine.S.LastTab == "tap" ? "tap" : "edge");
 
@@ -141,8 +154,10 @@ namespace EdgePad
         private void InitHid()
         {
             var helper = new WindowInteropHelper(this);
+            _mainHwnd = helper.Handle;
             _hwnd = HwndSource.FromHwnd(helper.Handle);
             if (_hwnd != null) _hwnd.AddHook(WndProc);
+            SyncNumpadHotkey();
 
             int dark = 1;
             Native.DwmSetWindowAttribute(helper.Handle, 20, ref dark, 4);
@@ -243,6 +258,13 @@ namespace EdgePad
             if (msg == UiPing.WM_PING)
             {
                 UiPing.OnPingHandled();
+                handled = true;
+                return IntPtr.Zero;
+            }
+
+            if (msg == WM_HOTKEY && w.ToInt32() == HOTKEY_NUMPAD)
+            {
+                NumpadMode.Toggle("Alt+N 快捷键");
                 handled = true;
                 return IntPtr.Zero;
             }
@@ -395,6 +417,7 @@ namespace EdgePad
             _tray.UpdateClicked += () => { ShowMain(); OnUpdateClick(null, null); };
             _tray.AutoUpdateToggled += OnAutoUpdateToggled;
             _tray.VideoModeClicked += () => VideoMode.Toggle();
+            _tray.NumpadModeClicked += () => NumpadMode.Toggle("托盘菜单");
             _tray.EnabledToggled += () =>
             {
                 bool on = !(_engine.S.Enabled);
@@ -405,6 +428,61 @@ namespace EdgePad
             _tray.ExitClicked += () => { _reallyExit = true; ExitApp(); };
             UpdateTrayState();
             _tray.SetVideoMode(VideoMode.On);
+            _tray.SetNumpadMode(NumpadMode.On);
+        }
+
+        private void SyncNumpadHotkey()
+        {
+            if (_mainHwnd == IntPtr.Zero) return;
+            bool want = _engine.S.NumpadHotkey;
+            if (want && !_numpadHotkeyRegistered)
+            {
+                _numpadHotkeyRegistered = Native.RegisterHotKey(_mainHwnd, HOTKEY_NUMPAD, MOD_ALT | MOD_NOREPEAT, VK_N);
+                LogTrace(_numpadHotkeyRegistered ? "已注册数字小键盘全局热键 Alt+N" : "全局热键 Alt+N 注册失败（可能被其他程序占用）");
+            }
+            else if (!want && _numpadHotkeyRegistered)
+            {
+                Native.UnregisterHotKey(_mainHwnd, HOTKEY_NUMPAD);
+                _numpadHotkeyRegistered = false;
+                LogTrace("已注销数字小键盘全局热键 Alt+N");
+            }
+        }
+
+        private void OnNumpadModeChanged(bool on, string reason)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(new Action(() => OnNumpadModeChanged(on, reason)));
+                return;
+            }
+
+            if (_tray != null) _tray.SetNumpadMode(on);
+            TxtNumpadMode.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            NumpadOverlay.Sync(on, _engine.S);
+            SyncPadVideoView();
+
+            string detail = on
+                ? "落指瞄准 · 抬指上屏 · 滑出外圈取消 · 双指滚动 · 三指轻拍或 Alt+N 退出"
+                : (string.IsNullOrEmpty(reason) ? "触控板已恢复正常光标与日常手势" : reason + "，触控板已恢复正常");
+            Toast.Show(on ? "数字小键盘已开启" : "数字小键盘已关闭", detail);
+            OnNotify(on ? "数字小键盘：开（Alt+N / 三指轻拍可随时退出）" : "数字小键盘：关");
+            if (_tab == "numpad") BuildBindings();
+        }
+
+        private void OnNumpadStateUpdated(NumpadVisualState st)
+        {
+            if (st == null) return;
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(new Action(() => OnNumpadStateUpdated(st)));
+                return;
+            }
+            NumpadOverlay.UpdateState(st);
+        }
+
+        private void OnNumpadKeyCommitted(string keyId, string label)
+        {
+            LogTrace("数字小键盘输入：" + label + " (" + keyId + ")");
         }
 
         private void OnVideoModeChanged(bool on)
@@ -428,13 +506,19 @@ namespace EdgePad
 
         private void SyncPadVideoView()
         {
-            Pad.VideoPreview = _tab == "video" || VideoMode.On;
+            Pad.NumpadPreview = _tab == "numpad" || NumpadMode.On;
+            Pad.NumpadMargin = _engine.S.NumpadMargin;
+            Pad.NumpadRightAlign = _engine.S.NumpadRightAlign;
+            Pad.VideoPreview = !Pad.NumpadPreview && (_tab == "video" || VideoMode.On);
             Pad.VideoBand = _engine.S.VideoBand;
             Pad.VideoImmersive = _engine.S.VideoImmersive;
             Pad.InvalidateVisual();
             if (_mini != null)
             {
-                _mini.Pad.VideoPreview = VideoMode.On;
+                _mini.Pad.NumpadPreview = NumpadMode.On;
+                _mini.Pad.NumpadMargin = _engine.S.NumpadMargin;
+                _mini.Pad.NumpadRightAlign = _engine.S.NumpadRightAlign;
+                _mini.Pad.VideoPreview = !NumpadMode.On && VideoMode.On;
                 _mini.Pad.VideoBand = _engine.S.VideoBand;
                 _mini.Pad.VideoImmersive = _engine.S.VideoImmersive;
                 _mini.Pad.InvalidateVisual();
@@ -571,6 +655,20 @@ namespace EdgePad
             try { VideoMode.Feedback -= OnVideoFeedback; } catch { }
             try { VideoMode.EndScrub(); } catch { }
             try { VideoBadge.HideBadge(); } catch { }
+            try { NumpadMode.Changed -= OnNumpadModeChanged; } catch { }
+            try { NumpadMode.StateUpdated -= OnNumpadStateUpdated; } catch { }
+            try { NumpadMode.KeyCommitted -= OnNumpadKeyCommitted; } catch { }
+            try { NumpadMode.Set(false); } catch { }
+            try { NumpadOverlay.HideOverlay(); } catch { }
+            try
+            {
+                if (_numpadHotkeyRegistered && _mainHwnd != IntPtr.Zero)
+                {
+                    Native.UnregisterHotKey(_mainHwnd, HOTKEY_NUMPAD);
+                    _numpadHotkeyRegistered = false;
+                }
+            }
+            catch { }
             try { if (_magnifier != null) { _magnifier.Dispose(); _magnifier = null; } } catch { }
             try { ClickSuppressor.Uninstall(); } catch { }
 
@@ -635,7 +733,10 @@ namespace EdgePad
                 if (!IsVisible && !_exiting) Show();
             };
 
-            _mini.Pad.VideoPreview = VideoMode.On;
+            _mini.Pad.NumpadPreview = NumpadMode.On;
+            _mini.Pad.NumpadMargin = _engine.S.NumpadMargin;
+            _mini.Pad.NumpadRightAlign = _engine.S.NumpadRightAlign;
+            _mini.Pad.VideoPreview = !NumpadMode.On && VideoMode.On;
             _mini.Pad.VideoBand = _engine.S.VideoBand;
             _mini.Pad.VideoImmersive = _engine.S.VideoImmersive;
             _mini.Show();
@@ -997,9 +1098,13 @@ namespace EdgePad
             Pad.BandR = _engine.S.BandR;
             Pad.BandT = _engine.S.BandT;
             Pad.BandB = _engine.S.BandB;
-            Pad.VideoPreview = _tab == "video" || VideoMode.On;
+            Pad.NumpadPreview = _tab == "numpad" || NumpadMode.On;
+            Pad.NumpadMargin = _engine.S.NumpadMargin;
+            Pad.NumpadRightAlign = _engine.S.NumpadRightAlign;
+            Pad.VideoPreview = !Pad.NumpadPreview && (_tab == "video" || VideoMode.On);
             Pad.VideoBand = _engine.S.VideoBand;
             Pad.VideoImmersive = _engine.S.VideoImmersive;
+            SyncNumpadHotkey();
             Pad.PalmOn = _engine.S.PalmGuard;
             Pad.PalmX0 = _engine.S.PalmX0;
             Pad.PalmY0 = _engine.S.PalmY0;
@@ -1116,7 +1221,7 @@ namespace EdgePad
 
         private void SetTab(string tab)
         {
-            _tab = tab == "video" ? "video" : tab == "pad" ? "pad" : tab == "tap" ? "tap" : "edge";
+            _tab = tab == "numpad" ? "numpad" : tab == "video" ? "video" : tab == "pad" ? "pad" : tab == "tap" ? "tap" : "edge";
             if (_engine.S.LastTab != _tab) { _engine.S.LastTab = _tab; _engine.S.Save(); }
 
             var accentLight = (Brush)FindResource("AccentLight");
@@ -1124,8 +1229,8 @@ namespace EdgePad
             var activeBg = new SolidColorBrush(Color.FromRgb(0x23, 0x1D, 0x40));
             var activeBd = new SolidColorBrush(Color.FromRgb(0x4A, 0x39, 0x8F));
 
-            Button[] tabs = { TabEdge, TabTap, TabPad, TabVideo };
-            string[] ids = { "edge", "tap", "pad", "video" };
+            Button[] tabs = { TabEdge, TabTap, TabPad, TabVideo, TabNumpad };
+            string[] ids = { "edge", "tap", "pad", "video", "numpad" };
             for (int i = 0; i < tabs.Length; i++)
             {
                 bool on = ids[i] == _tab;
@@ -1145,6 +1250,9 @@ namespace EdgePad
             else if (_tab == "video")
                 TxtHint.Text = "视频模式激活时自动放宽边缘带并放行右边缘/右下角，防止掌托误吞音量与下一集。\n"
                              + "可直接在左侧触控板预览图中拖动四条边界线调整视频模式边缘宽度。";
+            else if (_tab == "numpad")
+                TxtHint.Text = "纯软件 5×4 触控板数字小键盘：落指在悬浮窗瞄准、抬指上屏、滑偏可修正、滑出外圈留白取消。\n"
+                             + "单指期间自动冻结光标不干扰外接鼠标，双指滚动原生放行，三指轻拍 / 顶边横划 / Alt+N 随时退出。";
             else
                 TxtHint.Text = "三指拖动/捏合需先在系统设置中关闭系统三指手势避免冲突；五指停稳约 0.15 秒后可拖动窗口或捏合。\n"
                              + "双指画 L / X / 圈时建议在系统设置中关闭系统双指滚动。";
@@ -1163,6 +1271,12 @@ namespace EdgePad
             if (_tab == "video")
             {
                 BuildVideoPanel(textBrush, subBrush, dimBrush, accentBrush);
+                return;
+            }
+
+            if (_tab == "numpad")
+            {
+                BuildNumpadPanel(textBrush, subBrush, dimBrush, accentBrush);
                 return;
             }
 
@@ -1641,6 +1755,164 @@ namespace EdgePad
                 };
                 var sp = new StackPanel();
                 sp.Children.Add(new TextBlock { Text = r.Zone, Foreground = accentBrush, FontSize = 11.5, FontWeight = FontWeights.SemiBold });
+                sp.Children.Add(new TextBlock { Text = r.Desc, Foreground = subBrush, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+                item.Child = sp;
+                BindingsPanel.Children.Add(item);
+            }
+        }
+
+        private void BuildNumpadPanel(Brush textBrush, Brush subBrush, Brush dimBrush, Brush accentBrush)
+        {
+            var cardBg = new SolidColorBrush(Color.FromRgb(0x16, 0x18, 0x24));
+            var cardBd = new SolidColorBrush(Color.FromRgb(0x26, 0x2A, 0x3F));
+
+            // 1. 数字小键盘总开关卡片
+            var toggleCard = new Border
+            {
+                Background = NumpadMode.On ? new SolidColorBrush(Color.FromRgb(0x14, 0x24, 0x38)) : cardBg,
+                BorderBrush = NumpadMode.On ? new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)) : cardBd,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(11),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            var toggleDock = new DockPanel();
+            var swMode = new CheckBox
+            {
+                Style = (Style)FindResource("Switch"),
+                IsChecked = NumpadMode.On,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            swMode.Checked += (s, e) => NumpadMode.Set(true, "主界面开关");
+            swMode.Unchecked += (s, e) => NumpadMode.Set(false, "主界面开关");
+            DockPanel.SetDock(swMode, Dock.Right);
+            toggleDock.Children.Add(swMode);
+
+            var toggleInfo = new StackPanel();
+            toggleInfo.Children.Add(new TextBlock
+            {
+                Text = NumpadMode.On ? "触控板数字小键盘 · 已开启" : "触控板数字小键盘 · 未开启",
+                Foreground = NumpadMode.On ? new SolidColorBrush(Color.FromRgb(0x7D, 0xD3, 0xFC)) : textBrush,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold
+            });
+            toggleInfo.Children.Add(new TextBlock
+            {
+                Text = "可用 Alt+N、托盘菜单或任意手势绑定「数字小键盘（开/关）」随时切换",
+                Foreground = dimBrush,
+                FontSize = 11,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+            toggleDock.Children.Add(toggleInfo);
+            toggleCard.Child = toggleDock;
+            BindingsPanel.Children.Add(toggleCard);
+
+            // 2. 布局与防误触参数卡片
+            var cfgCard = new Border
+            {
+                Background = cardBg,
+                BorderBrush = cardBd,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(11),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            var cfgStack = new StackPanel();
+
+            int marginPct = (int)Math.Round(_engine.S.NumpadMargin * 100);
+            var marginHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+            var marginValTb = new TextBlock { Text = marginPct + "%", Foreground = accentBrush, FontSize = 11.5, FontWeight = FontWeights.SemiBold };
+            DockPanel.SetDock(marginValTb, Dock.Right);
+            marginHeader.Children.Add(marginValTb);
+            marginHeader.Children.Add(new TextBlock { Text = "外圈防误触留白（滑出该区松手可取消本次输入）", Foreground = subBrush, FontSize = 11.5 });
+            cfgStack.Children.Add(marginHeader);
+
+            var marginSlider = new Slider
+            {
+                Minimum = 5,
+                Maximum = 15,
+                TickFrequency = 1,
+                IsSnapToTickEnabled = true,
+                Value = Math.Max(5, Math.Min(15, marginPct)),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            marginSlider.ValueChanged += (s, e) =>
+            {
+                int v = (int)Math.Round(marginSlider.Value);
+                marginValTb.Text = v + "%";
+                _engine.S.NumpadMargin = v / 100.0;
+                SyncPadVideoView();
+                NumpadOverlay.RefreshLayout(_engine.S);
+                _engine.S.Save();
+            };
+            cfgStack.Children.Add(marginSlider);
+
+            Action<string, bool, Action<bool>> addChk = (label, initial, onToggle) =>
+            {
+                var chk = new CheckBox
+                {
+                    Content = label,
+                    IsChecked = initial,
+                    Foreground = textBrush,
+                    FontSize = 11.5,
+                    Margin = new Thickness(0, 0, 0, 7)
+                };
+                chk.Checked += (s, e) => { onToggle(true); _engine.S.Save(); };
+                chk.Unchecked += (s, e) => { onToggle(false); _engine.S.Save(); };
+                cfgStack.Children.Add(chk);
+            };
+
+            addChk("右利手靠右布局（有效键区靠右占 75% 宽度，减少左手掌误触）", _engine.S.NumpadRightAlign, v =>
+            {
+                _engine.S.NumpadRightAlign = v;
+                SyncPadVideoView();
+                NumpadOverlay.RefreshLayout(_engine.S);
+            });
+            addChk("按键轻触微音效（抬指上屏时播放极轻点击反馈音）", _engine.S.NumpadSound, v => _engine.S.NumpadSound = v);
+            addChk("全局兜底快捷键 Alt+N（随时一键开启或退出）", _engine.S.NumpadHotkey, v =>
+            {
+                _engine.S.NumpadHotkey = v;
+                SyncNumpadHotkey();
+            });
+            addChk("回归物理键盘连续打字时自动退出（防遗忘）", _engine.S.NumpadTypingExit, v => _engine.S.NumpadTypingExit = v);
+            addChk("30 秒无操作自动降低悬浮窗透明度", _engine.S.NumpadAutoDim, v => _engine.S.NumpadAutoDim = v);
+            addChk("30 秒无操作自动退出数字小键盘", _engine.S.NumpadAutoExit, v => _engine.S.NumpadAutoExit = v);
+
+            cfgCard.Child = cfgStack;
+            BindingsPanel.Children.Add(cfgCard);
+
+            // 3. 盲操交互速查卡片
+            BindingsPanel.Children.Add(new TextBlock
+            {
+                Text = "盲操交互与退出通道",
+                Foreground = dimBrush,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(4, 2, 0, 6)
+            });
+
+            var rows = new (string Title, string Desc)[]
+            {
+                ("落指瞄准 + 抬指上屏", "手指落板只在右下角悬浮窗高亮光点与键位，确认无误后抬指注入（不受 NumLock 与中文输入法影响）"),
+                ("滑偏修正 & 外圈取消", "落偏时无需抬手，直接滑到目标键再松手；想放弃本次输入，滑至外圈留白区松手即可"),
+                ("长按退格连发", "按住右上角 ⌫（退格）超过 0.4 秒自动连续删除，适合快速改错"),
+                ("光标隔离 & 双指滚动", "单指敲数字时冻结触控板光标与点击（不干扰外接鼠标）；双指滑动原生放行，填表无需退出即可滚页"),
+                ("防困死退出通道", "三指轻拍、从顶边缘留白区横向划出、按 Alt+N 或右键托盘图标「123」均可瞬间退出")
+            };
+
+            foreach (var r in rows)
+            {
+                var item = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromRgb(0x13, 0x15, 0x20)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(0x22, 0x25, 0x36)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(10, 7, 10, 7),
+                    Margin = new Thickness(0, 0, 0, 6)
+                };
+                var sp = new StackPanel();
+                sp.Children.Add(new TextBlock { Text = r.Title, Foreground = accentBrush, FontSize = 11.5, FontWeight = FontWeights.SemiBold });
                 sp.Children.Add(new TextBlock { Text = r.Desc, Foreground = subBrush, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
                 item.Child = sp;
                 BindingsPanel.Children.Add(item);
