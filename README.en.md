@@ -53,7 +53,13 @@ a **double/triple tap** uses the corner action. The bottom-right corner sits ins
 - **Lives in the tray**: keeps working when minimized to the tray; optional run-at-login
 - **Single instance**: double-clicking `EdgePad.exe` again does not open a second window — it brings the existing one (even if hidden in the tray) to the front
 - **One-click updates**: silently checks GitHub Releases 8 seconds after startup (can be turned off), or use the "Check for updates" button in the status bar; when a new version exists, one click downloads it, verifies SHA256, replaces the exe in place and restarts — settings and gesture mappings are kept
-- **Video mode**: no window guessing — a manual toggle in the tray menu, or bind the preset action "Video mode (on/off)" to any gesture. When on: bottom-edge left/right swipe = rewind / fast-forward, bottom-edge double tap = play/pause; every other gesture stays unchanged
+- **Video mode (9-zone viewing interaction)**: manual toggle via tray menu, any bound gesture, or the "Video Mode" tab. When active, edge bands widen automatically (15% default, resizable right on the pad preview), the palm zone releases the right edge & bottom-right corner, both main & mini pad views switch to the 9-zone layout, and a low-opacity click-through badge appears in the top-right corner:
+  - **Bottom edge**: velocity-tiered seek (SMTC first, automatic 120ms-throttled arrow-key fallback) · double tap = play/pause
+  - **Left / Right edge**: vertical swipe = brightness / volume · double tap = night brightness preset / mute
+  - **Top edge**: horizontal ratchet speed (`0.75×`–`2.0×`) · double tap = reset `1.0×`
+  - **Four corners**: TL ×2 = fullscreen · TR ×2 = exit video mode · BL / BR ×2 = previous / next episode
+  - **Whole pad multi-finger**: cursor remains free by default; 2-finger 350ms hold = temporary `2.0×` (releases on lift), 2-finger pinch = fullscreen/exit, 3-finger horizontal swipe = prev/next episode; optional "Immersive Lock" maps the whole pad to mobile-style video controls
+  - **Hybrid backend & IME bypass**: auto-detects Bilibili (`[`/`]` episodes, `F` fullscreen, hold `→` 2×), YouTube, PotPlayer, VLC, mpv, and Windows Media Player (SMTC playback rate + `F11` fullscreen), plus a built-in **"Browser + Global Speed"** preset (`D`/`A`/`S`) for Plyr and all HTML5 web players; character hotkeys automatically bypass Chinese IME interception
 - **Config profiles**: the "Profile" button exports gesture mappings / thresholds to JSON and imports them back. WebDAV sync supports picking a platform (Jianguoyun / Nextcloud / other), then just entering the account; a missing EdgePad folder is created automatically with `EdgePad/profile.json`. "Sync" merges per action, while upload / download overwrite; the WebDAV password is encrypted with Windows DPAPI on this machine
 - **Safe reset**: "Restore defaults" asks for confirmation and backs up the current settings to `%APPDATA%\EdgePad\settings-backup-*.json`; it only resets gesture mappings / thresholds / gesture toggles, keeping WebDAV credentials and machine preferences
 - **Performance**: report handling P50 0.01 ms (P99 0.03 ms) · frame interval 8.0 ms / 125 Hz; a built-in UI-thread stall probe records who blocked it in the log
@@ -105,7 +111,7 @@ dotnet publish -c Release -r win-x64 --self-contained true \
 | `TouchpadBattery.cs` | Wireless touchpad battery reader (Bluetooth PnP `ContainerId` + HID battery feature reports) |
 | `TouchpadSource.cs` | Enumerates PTP collections, decodes HID reports into contacts |
 | `Updates.cs` | GitHub Release check, download + SHA256 verification, in-place exe replace & restart |
-| `VideoMode.cs` | Video mode: bottom-edge seek / play-pause via the system media session (SMTC) |
+| `VideoMode.cs` | 9-zone video mode: hybrid SMTC + player/site/Global Speed backend, speed ratchet & temp 2× |
 | `SearchCombo.cs` | Searchable dropdown for action binding (Chinese / English / pinyin fuzzy match) |
 | `GestureProfile.cs` | Export/import model for gesture profiles: validation, unknown-action fallback, clamping |
 | `ProfileDialog.cs` | "Profile" dialog: local JSON import/export + WebDAV upload / download / sync |
@@ -118,7 +124,7 @@ dotnet publish -c Release -r win-x64 --self-contained true \
 ## Self-checks
 
 ```bash
-EdgePad.exe --selftest        # gesture state machine, 70 cases
+EdgePad.exe --selftest        # gesture state machine & video mode, 89 cases
 EdgePad.exe --patterntest     # two-finger pattern recognition, 11 cases
 EdgePad.exe --migratetest     # settings migration, 25 cases
 EdgePad.exe --brightnesstest  # screen brightness read/write check
