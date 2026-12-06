@@ -39,6 +39,10 @@ a **double/triple tap** uses the corner action. The bottom-right corner sits ins
 |---|---|
 | ![Edge taps](docs/screenshot-tap.png) | ![Whole pad](docs/screenshot-pad.png) |
 
+### 9-Zone Video Mode
+
+![Video mode](docs/screenshot-video.png)
+
 ## Other details
 
 - **Palm rejection**: a permanent palm zone in the bottom-right corner (resizable by dragging) plus a full pause while you type (detected from raw keyboard input)

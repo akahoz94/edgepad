@@ -38,6 +38,10 @@ EdgePad 把触控板的四个边缘、四个角落做成独立的触发区，手
 |---|---|
 | ![边缘点击](docs/screenshot-tap.png) | ![全板手势](docs/screenshot-pad.png) |
 
+### 9 分区观影交互模式
+
+![视频模式](docs/screenshot-video.png)
+
 ## 其他细节
 
 - **防误触**：右下角常驻手掌区（可拖动范围）+ 打字期间暂停全部手势（听键盘原始输入判断）

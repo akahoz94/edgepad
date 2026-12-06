@@ -491,6 +491,33 @@ namespace EdgePad
             Activate();
         }
 
+        internal void CaptureTabPng(string tab, string outPath)
+        {
+            SetTab(tab);
+            if (tab == "video") VideoMode.Set(true);
+            UpdateLayout();
+            var root = Content as FrameworkElement;
+            if (root == null) return;
+            root.Measure(new Size(ActualWidth, ActualHeight));
+            root.Arrange(new Rect(0, 0, root.ActualWidth > 0 ? root.ActualWidth : 1164, root.ActualHeight > 0 ? root.ActualHeight : 721));
+            root.UpdateLayout();
+            double scale = 1.5;
+            int pw = (int)Math.Round(root.ActualWidth * scale);
+            int ph = (int)Math.Round(root.ActualHeight * scale);
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(pw, ph, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            rtb.Render(root);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+            using (var fs = File.Create(outPath)) enc.Save(fs);
+            if (tab == "video") VideoMode.Set(false);
+        }
+
+        internal void ForceCloseForShot()
+        {
+            _reallyExit = true;
+            ExitApp();
+        }
+
         /// <summary>第二次双击 exe 时，已有实例（可能是托盘里的）把主界面亮到前台。</summary>
         internal void ShowFromSecondInstance()
         {

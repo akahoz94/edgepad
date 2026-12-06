@@ -473,6 +473,24 @@ namespace EdgePad
                 return;
             }
 
+            if (e.Args.Length >= 3 && e.Args[0] == "--shot")
+            {
+                string tab = e.Args[1];
+                string outPath = e.Args[2];
+                var w = new MainWindow();
+                w.WindowStartupLocation = WindowStartupLocation.Manual;
+                w.Left = -3000; w.Top = -3000;
+                w.ShowActivated = false;
+                w.ContentRendered += (s, ev) =>
+                {
+                    w.CaptureTabPng(tab, outPath);
+                    w.ForceCloseForShot();
+                    Shutdown();
+                };
+                w.Show();
+                return;
+            }
+
             if (e.Args.Length > 0 && e.Args[0] == "--clicktest")
             {
                 bool hooked = ClickSuppressor.WaitInstalled(2000);
