@@ -154,6 +154,11 @@ namespace EdgePad
         public double BandR { get; set; } = 0.10;
         public double BandT { get; set; } = 0.10;
         public double BandB { get; set; } = 0.10;
+        public double VideoBand { get; set; } = 0.15;          // 视频模式边缘宽度（默认 15%，提升盲操命中率）
+        public int VideoNightBrightness { get; set; } = 30;    // 视频模式左边缘双击夜间预设亮度（%）
+        public bool VideoImmersive { get; set; }               // 视频模式二级开关：全板沉浸锁（屏蔽中央区单指光标）
+        public bool VideoStatusBadge { get; set; } = true;     // 视频模式激活时在屏幕右上角显示低透明度状态角标
+        public string VideoPlayerPreset { get; set; } = "auto"; // auto / browser / potplayer / vlc / mpv / generic
         public bool Enabled { get; set; } = true;
         public bool FreezeCursor { get; set; } = true;
         public int Threshold { get; set; } = 90;

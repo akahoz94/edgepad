@@ -12,6 +12,11 @@ namespace EdgePad
         // 四条边缘带宽度（占整板的比例）
         public double BandL = 0.10, BandR = 0.10, BandT = 0.10, BandB = 0.10;
 
+        // 视频模式预览与边缘宽度
+        public bool VideoPreview;
+        public double VideoBand = 0.15;
+        public bool VideoImmersive;
+
         // 右下角常驻防误触区（归一化）
         public bool PalmOn = true;
         public double PalmX0 = 0.72, PalmY0 = 0.62;
@@ -20,6 +25,7 @@ namespace EdgePad
         public bool ShowTrails = true;
 
         public event Action BandsChanged;
+        public event Action VideoBandChanged;
 
         private sealed class TrailPoint { public Point P; public long T; }
         private readonly Dictionary<int, List<TrailPoint>> _trail = new Dictionary<int, List<TrailPoint>>();
@@ -47,6 +53,10 @@ namespace EdgePad
         private static readonly Brush BadgeBg = NewBrush(0xEE, 0x1A, 0x1D, 0x2C);
         private static readonly Brush BadgeBorder = NewBrush(0xCC, 0x8B, 0x6E, 0xFF);
         private static readonly Brush BadgeText = NewBrush(0xFF, 0xEF, 0xF1, 0xF7);
+        private static readonly Brush VideoFocalFill = NewBrush(0x30, 0x38, 0xBD, 0xF8);
+        private static readonly Brush VideoText = NewBrush(0xE8, 0xE2, 0xE8, 0xF0);
+        private static readonly Brush VideoSubText = NewBrush(0xA8, 0x94, 0xA3, 0xB8);
+        private static readonly Brush VideoAccentText = NewBrush(0xFF, 0x7D, 0xD3, 0xFC);
 
         private static readonly LinearGradientBrush PadFill = CreatePadFill();
 
@@ -160,13 +170,18 @@ namespace EdgePad
             }
 
             // 四条边缘带（整板）
-            double bl = _pad.Width * BandL, br = _pad.Width * BandR;
-            double bt = _pad.Height * BandT, bb = _pad.Height * BandB;
+            double curL = VideoPreview ? ClampVideoBand(VideoBand) : BandL;
+            double curR = VideoPreview ? ClampVideoBand(VideoBand) : BandR;
+            double curT = VideoPreview ? ClampVideoBand(VideoBand) : BandT;
+            double curB = VideoPreview ? ClampVideoBand(VideoBand) : BandB;
+
+            double bl = _pad.Width * curL, br = _pad.Width * curR;
+            double bt = _pad.Height * curT, bb = _pad.Height * curB;
 
             dc.DrawRectangle(BandFill, null, new Rect(_pad.Left, _pad.Top, bl, _pad.Height));
             dc.DrawRectangle(BandFill, null, new Rect(_pad.Right - br, _pad.Top, br, _pad.Height));
             dc.DrawRectangle(BandFill, null, new Rect(_pad.Left, _pad.Top, _pad.Width, bt));
-            dc.DrawRectangle(BandFill, null, new Rect(_pad.Left, _pad.Bottom - bb, _pad.Width, bb));
+            dc.DrawRectangle(VideoPreview ? VideoFocalFill : BandFill, null, new Rect(_pad.Left, _pad.Bottom - bb, _pad.Width, bb));
 
             int hot = _drag >= 0 ? _drag : _hover;
 
@@ -188,14 +203,42 @@ namespace EdgePad
             // 边缘区简洁标注（大窗时显示，悬浮小窗面积小自动省略）
             if (_pad.Width >= 320 && _pad.Height >= 200)
             {
-                DrawCenteredLabel(dc, "顶边缘", new Point(_pad.X + _pad.Width * 0.5, _pad.Top + bt * 0.5), 10.5, LabelBrush);
-                DrawCenteredLabel(dc, "底边缘", new Point(_pad.X + _pad.Width * 0.5, _pad.Bottom - bb * 0.5), 10.5, LabelBrush);
-                if (bl >= 28) DrawCenteredLabel(dc, "左", new Point(_pad.Left + bl * 0.5, _pad.Y + _pad.Height * 0.5), 10.5, LabelBrush);
-                if (br >= 28) DrawCenteredLabel(dc, "右", new Point(_pad.Right - br * 0.5, _pad.Y + _pad.Height * 0.45), 10.5, LabelBrush);
+                if (VideoPreview)
+                {
+                    DrawCenteredLabel(dc, "全屏", new Point(_pad.Left + bl * 0.5, _pad.Top + bt * 0.5), 10.5, VideoAccentText);
+                    DrawCenteredLabel(dc, "退出", new Point(_pad.Right - br * 0.5, _pad.Top + bt * 0.5), 10.5, VideoAccentText);
+                    DrawCenteredLabel(dc, "上一集", new Point(_pad.Left + bl * 0.5, _pad.Bottom - bb * 0.5), 10.5, VideoAccentText);
+                    DrawCenteredLabel(dc, "下一集", new Point(_pad.Right - br * 0.5, _pad.Bottom - bb * 0.5), 10.5, VideoAccentText);
+
+                    DrawCenteredLabel(dc, "顶边缘 · 倍速 / 双击 1×", new Point(_pad.X + _pad.Width * 0.5, _pad.Top + bt * 0.5), 11, VideoText);
+                    DrawCenteredLabel(dc, "底边缘 · 进度精调 / 双击暂停", new Point(_pad.X + _pad.Width * 0.5, _pad.Bottom - bb * 0.5), 11, VideoAccentText);
+                    if (bl >= 36) DrawCenteredLabel(dc, "亮度", new Point(_pad.Left + bl * 0.5, _pad.Y + _pad.Height * 0.5), 11, VideoText);
+                    if (br >= 36) DrawCenteredLabel(dc, "音量", new Point(_pad.Right - br * 0.5, _pad.Y + _pad.Height * 0.5), 11, VideoText);
+
+                    double cx = _pad.X + _pad.Width * 0.5;
+                    double cy = _pad.Y + _pad.Height * 0.5;
+                    DrawCenteredLabel(dc, VideoImmersive ? "全板沉浸锁（屏蔽光标）" : "中央核心区（PAD）", new Point(cx, cy - 10), 12.5, VideoText);
+                    DrawCenteredLabel(dc, VideoImmersive ? "左竖亮度 · 右竖音量 · 横滑进度 · 双击暂停" : "保留光标 · 双指长按 2× · 三指切集", new Point(cx, cy + 10), 10.5, VideoSubText);
+                }
+                else
+                {
+                    DrawCenteredLabel(dc, "顶边缘", new Point(_pad.X + _pad.Width * 0.5, _pad.Top + bt * 0.5), 10.5, LabelBrush);
+                    DrawCenteredLabel(dc, "底边缘", new Point(_pad.X + _pad.Width * 0.5, _pad.Bottom - bb * 0.5), 10.5, LabelBrush);
+                    if (bl >= 28) DrawCenteredLabel(dc, "左", new Point(_pad.Left + bl * 0.5, _pad.Y + _pad.Height * 0.5), 10.5, LabelBrush);
+                    if (br >= 28) DrawCenteredLabel(dc, "右", new Point(_pad.Right - br * 0.5, _pad.Y + _pad.Height * 0.45), 10.5, LabelBrush);
+                }
+            }
+            else if (VideoPreview && _pad.Width >= 140 && _pad.Height >= 90)
+            {
+                // 悬浮小窗模式：精简展示视频模式标识
+                double cx = _pad.X + _pad.Width * 0.5;
+                double cy = _pad.Y + _pad.Height * 0.5;
+                DrawCenteredLabel(dc, VideoImmersive ? "视频 · 沉浸" : "视频模式", new Point(cx, cy), 10.5, VideoAccentText);
+                DrawCenteredLabel(dc, "进度 / 暂停", new Point(cx, _pad.Bottom - bb * 0.5), 9.5, VideoAccentText);
             }
 
-            // 右下角常驻防误触区
-            if (PalmOn)
+            // 右下角常驻防误触区（视频模式预览时自动放行右边缘/BR，不叠加遮挡）
+            if (PalmOn && !VideoPreview)
             {
                 var pz = new Rect(_pad.X + _pad.Width * PalmX0, _pad.Y + _pad.Height * PalmY0,
                                   _pad.Width * (1 - PalmX0), _pad.Height * (1 - PalmY0));
@@ -241,7 +284,8 @@ namespace EdgePad
             // 悬停或拖动边界线时，弹出宽度百分比小气泡
             if (hot >= 0 && hot <= 3)
             {
-                double val = hot == 0 ? BandL : hot == 1 ? BandT : hot == 2 ? BandR : BandB;
+                double val = VideoPreview ? ClampVideoBand(VideoBand)
+                           : (hot == 0 ? BandL : hot == 1 ? BandT : hot == 2 ? BandR : BandB);
                 Point anchor = hot == 0 ? new Point(_pad.Left + bl + 26, _pad.Y + _pad.Height * 0.5)
                              : hot == 2 ? new Point(_pad.Right - br - 26, _pad.Y + _pad.Height * 0.5)
                              : hot == 1 ? new Point(_pad.X + _pad.Width * 0.5, _pad.Top + bt + 18)
@@ -294,16 +338,21 @@ namespace EdgePad
             if (_pad.Width < 1) return -1;
             double tol = 9;
 
-            double lx = _pad.X + _pad.Width * BandL;
-            double rx = _pad.Right - _pad.Width * BandR;
-            double ty = _pad.Y + _pad.Height * BandT;
-            double by = _pad.Bottom - _pad.Height * BandB;
+            double curL = VideoPreview ? ClampVideoBand(VideoBand) : BandL;
+            double curR = VideoPreview ? ClampVideoBand(VideoBand) : BandR;
+            double curT = VideoPreview ? ClampVideoBand(VideoBand) : BandT;
+            double curB = VideoPreview ? ClampVideoBand(VideoBand) : BandB;
+
+            double lx = _pad.X + _pad.Width * curL;
+            double rx = _pad.Right - _pad.Width * curR;
+            double ty = _pad.Y + _pad.Height * curT;
+            double by = _pad.Bottom - _pad.Height * curB;
 
             double pzx = _pad.X + _pad.Width * PalmX0;
             double pzy = _pad.Y + _pad.Height * PalmY0;
 
-            if (PalmOn && Math.Abs(p.X - pzx) <= tol && p.Y >= pzy - tol && p.Y <= _pad.Bottom) return 5;
-            if (PalmOn && Math.Abs(p.Y - pzy) <= tol && p.X >= pzx - tol && p.X <= _pad.Right) return 4;
+            if (!VideoPreview && PalmOn && Math.Abs(p.X - pzx) <= tol && p.Y >= pzy - tol && p.Y <= _pad.Bottom) return 5;
+            if (!VideoPreview && PalmOn && Math.Abs(p.Y - pzy) <= tol && p.X >= pzx - tol && p.X <= _pad.Right) return 4;
 
             if (Math.Abs(p.X - lx) <= tol && p.Y >= _pad.Top && p.Y <= _pad.Bottom) return 0;
             if (Math.Abs(p.X - rx) <= tol && p.Y >= _pad.Top && p.Y <= _pad.Bottom) return 2;
@@ -318,6 +367,18 @@ namespace EdgePad
             if (_drag >= 0)
             {
                 if (_pad.Width < 1) return;
+
+                if (VideoPreview && _drag >= 0 && _drag <= 3)
+                {
+                    double raw = _drag == 0 ? (p.X - _pad.X) / Math.Max(1, _pad.Width)
+                               : _drag == 2 ? (_pad.Right - p.X) / Math.Max(1, _pad.Width)
+                               : _drag == 1 ? (p.Y - _pad.Y) / Math.Max(1, _pad.Height)
+                               : (_pad.Bottom - p.Y) / Math.Max(1, _pad.Height);
+                    VideoBand = ClampVideoBand(raw);
+                    InvalidateVisual();
+                    if (VideoBandChanged != null) VideoBandChanged();
+                    return;
+                }
 
                 switch (_drag)
                 {
@@ -351,6 +412,7 @@ namespace EdgePad
         }
 
         private static double ClampBand(double v) { return Math.Min(0.45, Math.Max(0.02, v)); }
+        private static double ClampVideoBand(double v) { return Math.Min(0.25, Math.Max(0.08, v)); }
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {

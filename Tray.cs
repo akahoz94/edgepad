@@ -92,17 +92,35 @@ namespace EdgePad
             try { _update.Text = text; } catch { }
         }
 
+        private bool _videoOn;
+        private BatteryInfo _lastBattery;
+
         public void SetVideoMode(bool on)
         {
+            _videoOn = on;
             try { _video.Checked = on; } catch { }
+            RefreshTrayText();
         }
 
         public void SetBattery(BatteryInfo info)
         {
+            _lastBattery = info;
+            RefreshTrayText();
+        }
+
+        private void RefreshTrayText()
+        {
             try
             {
-                if (info == null) _icon.Text = "EdgePad · 触控板边缘手势";
-                else _icon.Text = "EdgePad · 触摸板电量 " + info.Percent + "%" + (info.Charging ? "（充电中）" : "");
+                string text;
+                if (_videoOn)
+                    text = "EdgePad · 视频模式已开启";
+                else if (_lastBattery == null)
+                    text = "EdgePad · 触控板边缘手势";
+                else
+                    text = "EdgePad · 触摸板电量 " + _lastBattery.Percent + "%" + (_lastBattery.Charging ? "（充电中）" : "");
+                if (text.Length > 63) text = text.Substring(0, 63);
+                _icon.Text = text;
             }
             catch { }
         }

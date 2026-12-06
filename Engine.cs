@@ -99,8 +99,23 @@ namespace EdgePad
         public double DebugSy { get { return _sy; } }
         public int DebugSteps { get { return _steps; } }
 
+        private double EffBand(double normal)
+        {
+            if (!VideoMode.On) return normal;
+            double vb = S != null ? S.VideoBand : 0.15;
+            if (vb < 0.08) vb = 0.08;
+            if (vb > 0.25) vb = 0.25;
+            return vb;
+        }
+
         private bool InPalmZone(double nx, double ny)
         {
+            // 视频模式下自动放行右边缘和底边缘（含 BR 角落），避免吞掉音量/进度/下一集操作
+            if (VideoMode.On)
+            {
+                if (nx >= 1 - EffBand(S.BandR) || ny >= 1 - EffBand(S.BandB))
+                    return false;
+            }
             // 右下角常驻防误触区
             return nx >= S.PalmX0 && ny >= S.PalmY0;
         }
@@ -157,6 +172,7 @@ namespace EdgePad
                               + (_reversals > 0 ? " 反向=" + _reversals + "次" : ""));
                 if (isTap) RegisterTap(_tapZone ?? _edge, tUp, _sx, _sy);
             }
+            if (VideoMode.On) VideoMode.EndEdge();
             Reset();
         }
 
@@ -199,13 +215,12 @@ namespace EdgePad
 
             if (_tapCount == 2)
             {
-                // 视频模式下底部边缘双击 = 播放 / 暂停，覆盖原来的底部边缘双击动作
-                if (zone == "B" && VideoMode.On)
+                // 视频模式下由 VideoMode 统一接管 9 个分区的双击动作
+                if (VideoMode.On && VideoMode.TryHandleDoubleTap(zone, S, DryRun))
                 {
                     _tapCount = 0;
                     _pendingZone = null;
-                    Trace?.Invoke("视频模式：双击底部边缘 → 播放 / 暂停");
-                    VideoMode.TogglePlayPause();
+                    Trace?.Invoke("视频模式：双击 " + ZoneName(zone));
                     return;
                 }
 
@@ -263,8 +278,10 @@ namespace EdgePad
         /// <summary>没有报文时由界面定时器驱动，用来发现抬手。</summary>
         public void Tick()
         {
-            TryFirePendingDouble(Now());
-            if (Now() - _lastSampleMs <= 80) return;
+            long now = Now();
+            TryFirePendingDouble(now);
+            if (VideoMode.On) VideoMode.Tick(now, DryRun);
+            if (now - _lastSampleMs <= 80) return;
             if (_twoActive) FinishTwo(_lastSampleMs);
             if (_down) EndGesture(_lastSampleMs);
             if (_dragging) EndDrag();
@@ -372,6 +389,7 @@ namespace EdgePad
 
             if (n == 0)
             {
+                if (VideoMode.On) VideoMode.TryHandleMulti(contacts, ccEff, maxX, maxY, now, S, DryRun);
                 if (_down) EndGesture(now);          // EndGesture 内部 Reset 会清 _multi
                 EndDrag();
                 EndThreeDrag();
@@ -413,6 +431,17 @@ namespace EdgePad
             _pinchFired = false;
             _fiveAtMs = 0;
             if (_dragging) EndDrag();
+
+            // 视频模式多指接管：双指长按 2×、双指捏合全屏、三指左右滑切集
+            if (VideoMode.On && (n == 2 || n == 3) && VideoMode.TryHandleMulti(contacts, ccEff, maxX, maxY, now, S, DryRun))
+            {
+                _twoActive = false;
+                _twoX.Clear();
+                _twoY.Clear();
+                if (_armed) Reset();
+                _multi = true;
+                return;
+            }
 
             // 三指手势（拖动 / 向内捏合 / 向外捏合；需用户关闭系统三指手势避免冲突）
             bool hasThree = HasAction("PAD.drag3") || HasAction("PAD.pinchin3") || HasAction("PAD.pinchout3");
@@ -459,6 +488,11 @@ namespace EdgePad
                 _downAtMs = now;
                 _edge = HitEdge(nx, ny);
                 _tapZone = HitCorner(nx, ny) ?? _edge;     // 角落优先：角落既是两块边缘的交界，也是独立触发区
+                if (_edge == null && VideoMode.On && S.VideoImmersive)
+                {
+                    _edge = "PAD";
+                    _tapZone = "PAD";
+                }
                 Trace?.Invoke("按下 (" + Math.Round(nx * maxX) + "," + Math.Round(ny * maxY) + ") 区域="
                               + ZoneName(_tapZone) + " 带内=" + (_edge != null));
                 if (_edge == null) { _multi = true; return; }
@@ -467,22 +501,20 @@ namespace EdgePad
                 _moved = false;
                 _steps = 0;
 
-                // 视频模式下底部边缘的双击被接管，同样要屏蔽系统“点按即点击”合成的那次点击
-                bool videoEdge = VideoMode.On && _edge == "B";
-                bool videoTap = VideoMode.On && _tapZone == "B";
-                if (videoEdge) VideoMode.BeginScrub();
+                if (VideoMode.On) VideoMode.BeginEdge(_edge, nx, ny, now, DryRun);
 
-                // 该边缘绑定了双击动作时，短暂屏蔽系统“点按即点击”合成的那次点击
+                // 该边缘绑定了双击动作（或处于视频模式）时，短暂屏蔽系统“点按即点击”合成的那次点击
+                bool videoTap = VideoMode.On;
                 if (S.SuppressEdgeTapClick && (videoTap || HasAction(_tapZone + ".tap2")))
                 {
                     // 该区域还配了三击时，窗口要覆盖到三击，否则第三次轻点的系统点击会漏出去
-                    int win = DoubleTapMs + (HasAction(_tapZone + ".tap3") ? TripleTapMs : 0) + 300;
+                    int win = DoubleTapMs + (!videoTap && HasAction(_tapZone + ".tap3") ? TripleTapMs : 0) + 300;
                     ClickSuppressor.Arm(win);
                 }
                 _sx = nx; _sy = ny;
                 _rx0 = contacts[0].X; _ry0 = contacts[0].Y;
                 _rx = _rx0; _ry = _ry0;
-                if (S.FreezeCursor) Freeze();
+                if (S.FreezeCursor || (VideoMode.On && _edge == "PAD")) Freeze();
                 Notify?.Invoke("起手 " + EdgeName(_edge));
                 return;
             }
@@ -495,6 +527,16 @@ namespace EdgePad
             {
                 if (!_moved && S.SuppressEdgeTapClick) ClickSuppressor.Disarm();   // 变成滑动，不再需要屏蔽点击
                 _moved = true;
+            }
+
+            if (VideoMode.On)
+            {
+                if (VideoMode.HandleEdgeDrag(_edge, nx, ny, maxX, maxY, now, S, DryRun))
+                {
+                    _latched = true;
+                    _fires++;
+                }
+                return;
             }
 
             double dx = (nx - _sx) * maxX;
@@ -943,13 +985,6 @@ namespace EdgePad
 
         private void HandleAxis(string edge, double delta, bool vertical)
         {
-            // 视频模式：底部边缘改成进度条，不再走原来的后退/前进
-            if (edge == "B" && VideoMode.On)
-            {
-                HandleVideoAxis(delta);
-                return;
-            }
-
             string negKey = vertical ? edge + ".up" : edge + ".left";      // 负方向：上 / 左
             string posKey = vertical ? edge + ".down" : edge + ".right";   // 正方向：下 / 右
 
@@ -1023,25 +1058,6 @@ namespace EdgePad
             Fire(delta < 0 ? negKey : posKey);
         }
 
-        /// <summary>
-        /// 视频模式的底部边缘：横向每 90 单位 ≈ 5 秒，最多 ±120 秒。
-        /// 目标位置始终按“起手位置 + 总秒数”算，来回拖不会累积误差。
-        /// </summary>
-        private void HandleVideoAxis(double delta)
-        {
-            if (Math.Abs(delta) < S.Threshold) return;
-
-            int steps = (int)(delta / 90.0);
-            if (steps > 24) steps = 24;
-            if (steps < -24) steps = -24;
-            if (steps == _steps) return;
-
-            _steps = steps;
-            _latched = true;
-            _fires++;
-            VideoMode.Scrub(steps * 5);
-        }
-
         private static bool IsVolume(ActionSpec a)
         {
             return a != null && a.Kind == "keys" && a.Value != null && a.Value.StartsWith("Volume", StringComparison.Ordinal);
@@ -1097,7 +1113,7 @@ namespace EdgePad
             {
                 VideoMode.Toggle();
                 Trace?.Invoke("动作 " + key + " = " + spec.Display + " -> 视频模式" + (VideoMode.On ? "开" : "关"));
-                Notify?.Invoke(VideoMode.On ? "视频模式：开（底部边缘 = 进度 / 播放暂停）" : "视频模式：关（底部边缘恢复原动作）");
+                Notify?.Invoke(VideoMode.On ? "视频模式：开（9 分区观影交互已激活）" : "视频模式：关（恢复日常手势）");
                 return;
             }
 
@@ -1239,11 +1255,11 @@ namespace EdgePad
             return arr;
         }
 
-        /// <summary>角落：同时落在一条竖边带和一条横边带里。四角共 10%×10% 的板面。</summary>
+        /// <summary>角落：同时落在一条竖边带和一条横边带里。</summary>
         private string HitCorner(double nx, double ny)
         {
-            bool left = nx <= S.BandL, right = nx >= 1 - S.BandR;
-            bool top = ny <= S.BandT, bottom = ny >= 1 - S.BandB;
+            bool left = nx <= EffBand(S.BandL), right = nx >= 1 - EffBand(S.BandR);
+            bool top = ny <= EffBand(S.BandT), bottom = ny >= 1 - EffBand(S.BandB);
             if (left && top) return "TL";
             if (right && top) return "TR";
             if (left && bottom) return "BL";
@@ -1253,10 +1269,10 @@ namespace EdgePad
 
         private string HitEdge(double nx, double ny)
         {
-            if (nx <= S.BandL) return "L";
-            if (nx >= 1 - S.BandR) return "R";
-            if (ny <= S.BandT) return "T";
-            if (ny >= 1 - S.BandB) return "B";
+            if (nx <= EffBand(S.BandL)) return "L";
+            if (nx >= 1 - EffBand(S.BandR)) return "R";
+            if (ny <= EffBand(S.BandT)) return "T";
+            if (ny >= 1 - EffBand(S.BandB)) return "B";
             return null;
         }
 
@@ -1406,6 +1422,8 @@ namespace EdgePad
             m["VolumeUp"] = 0xAF; m["VolumeDown"] = 0xAE; m["VolumeMute"] = 0xAD;
             m["PrintScreen"] = 0x2C; m["PrtSc"] = 0x2C; m["PrtScn"] = 0x2C; m["Snapshot"] = 0x2C;
             m["MediaNext"] = 0xB0; m["MediaPrev"] = 0xB1; m["MediaPlayPause"] = 0xB3;
+            m[","] = 0xBC; m["."] = 0xBE; m["["] = 0xDB; m["]"] = 0xDD;
+            m["-"] = 0xBD; m["="] = 0xBB; m["/"] = 0xBF; m[";"] = 0xBA; m["'"] = 0xDE; m["\\"] = 0xDC;
             for (int i = 1; i <= 12; i++) m["F" + i] = (ushort)(0x70 + i - 1);
             return m;
         }
@@ -1455,6 +1473,102 @@ namespace EdgePad
             return true;
         }
 
+        /// <summary>
+        /// 绕过中文输入法拦截发送快捷键（如 F 全屏、[ / ] 切集）：
+        /// 若当前焦点窗口处于中文输入状态，临时切至英文发送后再自动恢复原输入法状态。
+        /// 全部在后台线程执行，不阻塞 125Hz HID 报文线程。
+        /// </summary>
+        public static bool SendChordBypassIme(string spec)
+        {
+            var batch = BuildChord(spec);
+            if (batch == null) return false;
+
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                const uint WM_IME_CONTROL = 0x0283;
+                const int IMC_GETCONVERSIONMODE = 0x0001;
+                const int IMC_SETCONVERSIONMODE = 0x0002;
+                const int IMC_GETOPENSTATUS = 0x0005;
+                const int IMC_SETOPENSTATUS = 0x0006;
+                const uint SMTO_ABORTIFHUNG = 0x0002;
+
+                IntPtr imeWnd = IntPtr.Zero;
+                long prevOpen = 0, prevConv = 0;
+                bool switched = false;
+
+                try
+                {
+                    IntPtr fg = Native.GetForegroundWindow();
+                    if (fg != IntPtr.Zero)
+                    {
+                        IntPtr target = fg;
+                        uint pid;
+                        uint tid = Native.GetWindowThreadProcessId(fg, out pid);
+                        if (tid != 0)
+                        {
+                            var gti = new Native.GUITHREADINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.GUITHREADINFO)) };
+                            if (Native.GetGUIThreadInfo(tid, ref gti) && gti.hwndFocus != IntPtr.Zero)
+                                target = gti.hwndFocus;
+                        }
+
+                        imeWnd = Native.ImmGetDefaultIMEWnd(target);
+                        if (imeWnd == IntPtr.Zero && target != fg)
+                            imeWnd = Native.ImmGetDefaultIMEWnd(fg);
+
+                        if (imeWnd != IntPtr.Zero)
+                        {
+                            IntPtr rOpen, rConv, rTmp;
+                            bool okOpen = Native.SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETOPENSTATUS, IntPtr.Zero, SMTO_ABORTIFHUNG, 60, out rOpen) != IntPtr.Zero;
+                            bool okConv = Native.SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETCONVERSIONMODE, IntPtr.Zero, SMTO_ABORTIFHUNG, 60, out rConv) != IntPtr.Zero;
+                            prevOpen = okOpen ? rOpen.ToInt64() : 0;
+                            prevConv = okConv ? rConv.ToInt64() : 0;
+
+                            if ((okOpen && prevOpen != 0) || (okConv && (prevConv & 1) != 0))
+                            {
+                                Native.SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETCONVERSIONMODE, (IntPtr)(prevConv & ~1L), SMTO_ABORTIFHUNG, 60, out rTmp);
+                                Native.SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETOPENSTATUS, IntPtr.Zero, SMTO_ABORTIFHUNG, 60, out rTmp);
+                                switched = true;
+                                System.Threading.Thread.Sleep(15);
+                            }
+                        }
+                    }
+                }
+                catch { }
+
+                Injector.Post(batch);
+                Injector.Flush(100);
+
+                if (switched && imeWnd != IntPtr.Zero)
+                {
+                    try
+                    {
+                        System.Threading.Thread.Sleep(30);
+                        IntPtr rTmp;
+                        Native.SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETOPENSTATUS, (IntPtr)prevOpen, SMTO_ABORTIFHUNG, 60, out rTmp);
+                        Native.SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETCONVERSIONMODE, (IntPtr)prevConv, SMTO_ABORTIFHUNG, 60, out rTmp);
+                    }
+                    catch { }
+                }
+            });
+            return true;
+        }
+
+        public static bool SendKeyDown(string keyName)
+        {
+            ushort vk;
+            if (string.IsNullOrWhiteSpace(keyName) || !Map.TryGetValue(keyName.Trim(), out vk) || vk == 0) return false;
+            Injector.Post(new[] { KeyInput(vk, true) });
+            return true;
+        }
+
+        public static bool SendKeyUp(string keyName)
+        {
+            ushort vk;
+            if (string.IsNullOrWhiteSpace(keyName) || !Map.TryGetValue(keyName.Trim(), out vk) || vk == 0) return false;
+            Injector.Post(new[] { KeyInput(vk, false) });
+            return true;
+        }
+
         /// <summary>把组合键展开成一次 SendInput 的按键序列（按下修饰键 → 主键 → 抬起），整批原子提交。</summary>
         public static Native.INPUT[] BuildChord(string spec)
         {
@@ -1485,6 +1599,7 @@ namespace EdgePad
             var arr = new Native.INPUT[1];
             arr[0].type = 1;
             arr[0].u.ki.wVk = vk;
+            arr[0].u.ki.wScan = (ushort)Native.MapVirtualKey(vk, 0);
             arr[0].u.ki.dwFlags = down ? 0u : 0x0002u;
             return arr[0];
         }

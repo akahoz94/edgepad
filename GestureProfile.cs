@@ -37,6 +37,11 @@ namespace EdgePad
         public double BandR { get; set; } = 0.10;
         public double BandT { get; set; } = 0.10;
         public double BandB { get; set; } = 0.10;
+        public double VideoBand { get; set; } = 0.15;
+        public int VideoNightBrightness { get; set; } = 30;
+        public bool VideoImmersive { get; set; }
+        public bool VideoStatusBadge { get; set; } = true;
+        public string VideoPlayerPreset { get; set; } = "auto";
         public double PalmX0 { get; set; } = 0.72;
         public double PalmY0 { get; set; } = 0.62;
 
@@ -78,6 +83,11 @@ namespace EdgePad
             p.BandR = s.BandR;
             p.BandT = s.BandT;
             p.BandB = s.BandB;
+            p.VideoBand = s.VideoBand;
+            p.VideoNightBrightness = s.VideoNightBrightness;
+            p.VideoImmersive = s.VideoImmersive;
+            p.VideoStatusBadge = s.VideoStatusBadge;
+            p.VideoPlayerPreset = s.VideoPlayerPreset ?? "auto";
             p.PalmX0 = s.PalmX0;
             p.PalmY0 = s.PalmY0;
 
@@ -121,6 +131,11 @@ namespace EdgePad
             s.BandR = Clamp(BandR, 0.02, 0.45);
             s.BandT = Clamp(BandT, 0.02, 0.45);
             s.BandB = Clamp(BandB, 0.02, 0.45);
+            s.VideoBand = Clamp(VideoBand > 0 ? VideoBand : 0.15, 0.08, 0.25);
+            s.VideoNightBrightness = ClampInt(VideoNightBrightness > 0 ? VideoNightBrightness : 30, 5, 80);
+            s.VideoImmersive = VideoImmersive;
+            s.VideoStatusBadge = VideoStatusBadge;
+            s.VideoPlayerPreset = string.IsNullOrEmpty(VideoPlayerPreset) ? "auto" : VideoPlayerPreset;
             s.PalmX0 = Clamp(PalmX0, 0.2, 0.95);
             s.PalmY0 = Clamp(PalmY0, 0.2, 0.95);
 

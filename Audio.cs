@@ -98,6 +98,29 @@ namespace EdgePad
             return v != null && v.SetMute(mute, ref ctx) == 0;
         }
 
+        public static bool TrySetVolume(float level)
+        {
+            var v = Volume();
+            if (v == null) return false;
+            if (level < 0f) level = 0f;
+            if (level > 1f) level = 1f;
+            var ctx = Guid.Empty;
+            return v.SetMasterVolumeLevelScalar(level, ref ctx) == 0;
+        }
+
+        public static bool TryAdjustVolume(float delta, out float newLevel)
+        {
+            newLevel = 0f;
+            float cur;
+            if (!TryGetVolume(out cur)) return false;
+            float next = cur + delta;
+            if (next < 0f) next = 0f;
+            if (next > 1f) next = 1f;
+            if (!TrySetVolume(next)) return false;
+            newLevel = next;
+            return true;
+        }
+
         public static string EndpointName()
         {
             try

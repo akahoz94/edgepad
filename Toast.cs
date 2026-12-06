@@ -192,4 +192,109 @@ namespace EdgePad
             try { t.Close(); } catch { }
         }
     }
+
+    /// <summary>
+    /// 视频模式激活时的屏幕右上角极简状态角标：低透明度、置顶、不抢焦点、鼠标穿透，防切回 IDE 后忘关模式。
+    /// </summary>
+    public sealed class VideoBadge : Window
+    {
+        private readonly TextBlock _label;
+        private static VideoBadge _instance;
+
+        private VideoBadge(bool immersive)
+        {
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            ShowInTaskbar = false;
+            ShowActivated = false;
+            Topmost = true;
+            ResizeMode = ResizeMode.NoResize;
+            SizeToContent = SizeToContent.WidthAndHeight;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Opacity = 0.62;
+
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(new System.Windows.Shapes.Ellipse
+            {
+                Width = 6,
+                Height = 6,
+                Fill = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            _label = new TextBlock
+            {
+                Text = immersive ? "视频 · 沉浸" : "视频模式",
+                Foreground = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)),
+                FontSize = 11,
+                FontWeight = FontWeights.Medium,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            row.Children.Add(_label);
+
+            Content = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(0xC8, 0x10, 0x13, 0x1E)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0x38, 0xBD, 0xF8)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(9, 4, 10, 4),
+                Child = row
+            };
+
+            SourceInitialized += (s, e) =>
+            {
+                var h = new WindowInteropHelper(this).Handle;
+                int ex = Native.GetWindowLong(h, -20);
+                ex |= 0x08000000;   // WS_EX_NOACTIVATE
+                ex |= 0x00000020;   // WS_EX_TRANSPARENT
+                ex |= 0x00000080;   // WS_EX_TOOLWINDOW
+                Native.SetWindowLong(h, -20, ex);
+            };
+
+            Loaded += (s, e) => PositionTopRight();
+        }
+
+        private void PositionTopRight()
+        {
+            var wa = SystemParameters.WorkArea;
+            Left = wa.Right - ActualWidth - 16;
+            Top = wa.Top + 14;
+        }
+
+        private void UpdateText(bool immersive)
+        {
+            _label.Text = immersive ? "视频 · 沉浸" : "视频模式";
+            UpdateLayout();
+            PositionTopRight();
+        }
+
+        public static void Sync(bool show, bool immersive)
+        {
+            if (!show)
+            {
+                HideBadge();
+                return;
+            }
+            if (_instance != null && _instance.IsVisible)
+            {
+                _instance.UpdateText(immersive);
+                return;
+            }
+            HideBadge();
+            var b = new VideoBadge(immersive);
+            _instance = b;
+            b.Closed += (s, e) => { if (ReferenceEquals(_instance, b)) _instance = null; };
+            try { b.Show(); } catch { _instance = null; }
+        }
+
+        public static void HideBadge()
+        {
+            if (_instance == null) return;
+            var b = _instance;
+            _instance = null;
+            try { b.Close(); } catch { }
+        }
+    }
 }

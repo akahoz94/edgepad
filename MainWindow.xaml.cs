@@ -86,7 +86,10 @@ namespace EdgePad
             TabEdge.Click += (s, e) => SetTab("edge");
             TabTap.Click += (s, e) => SetTab("tap");
             TabPad.Click += (s, e) => SetTab("pad");
-            SetTab(_engine.S.LastTab == "pad" ? "pad" : _engine.S.LastTab == "tap" ? "tap" : "edge");
+            TabVideo.Click += (s, e) => SetTab("video");
+            SetTab(_engine.S.LastTab == "video" ? "video"
+                 : _engine.S.LastTab == "pad" ? "pad"
+                 : _engine.S.LastTab == "tap" ? "tap" : "edge");
 
             // 定时器间隔自适应：有报文时 33ms（点阵图 30fps，跟手），空闲时 100ms。
             // 空闲时 3 倍的空转没有实测收益（CPU 差异被人手操作淹没），但少 2/3 的唤醒没坏处。
@@ -369,6 +372,9 @@ namespace EdgePad
                 _mini.Pad.PalmOn = Pad.PalmOn;
                 _mini.Pad.PalmX0 = Pad.PalmX0;
                 _mini.Pad.PalmY0 = Pad.PalmY0;
+                _mini.Pad.VideoPreview = VideoMode.On;
+                _mini.Pad.VideoBand = _engine.S.VideoBand;
+                _mini.Pad.VideoImmersive = _engine.S.VideoImmersive;
                 _mini.UpdateState(_contacts, _curMaxX, _curMaxY, _lastRate, _gapP50, _procP50,
                                   _maxContacts, _source.DeviceCount, _contacts.Count,
                                   Pad.BandL, Pad.BandR, Pad.BandT, Pad.BandB);
@@ -411,10 +417,28 @@ namespace EdgePad
 
             if (_tray != null) _tray.SetVideoMode(on);
             TxtVideoMode.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            VideoBadge.Sync(on && _engine.S.VideoStatusBadge, _engine.S.VideoImmersive);
+            SyncPadVideoView();
             Toast.Show(on ? "视频模式已开启" : "视频模式已关闭",
-                       on ? "底部边缘左右滑 = 快退 / 快进 · 双击 = 播放 / 暂停"
-                          : "底部边缘恢复原来的动作");
+                       on ? "底边进度/暂停 · 左右亮度/音量 · 顶边倍速 · 右上角双击退出"
+                          : "所有边缘已恢复日常手势");
             OnNotify(on ? "视频模式：开" : "视频模式：关");
+            if (_tab == "video") BuildBindings();
+        }
+
+        private void SyncPadVideoView()
+        {
+            Pad.VideoPreview = _tab == "video" || VideoMode.On;
+            Pad.VideoBand = _engine.S.VideoBand;
+            Pad.VideoImmersive = _engine.S.VideoImmersive;
+            Pad.InvalidateVisual();
+            if (_mini != null)
+            {
+                _mini.Pad.VideoPreview = VideoMode.On;
+                _mini.Pad.VideoBand = _engine.S.VideoBand;
+                _mini.Pad.VideoImmersive = _engine.S.VideoImmersive;
+                _mini.Pad.InvalidateVisual();
+            }
         }
 
         private void OnVideoFeedback(VideoFeedback f)
@@ -519,6 +543,7 @@ namespace EdgePad
             try { VideoMode.Changed -= OnVideoModeChanged; } catch { }
             try { VideoMode.Feedback -= OnVideoFeedback; } catch { }
             try { VideoMode.EndScrub(); } catch { }
+            try { VideoBadge.HideBadge(); } catch { }
             try { if (_magnifier != null) { _magnifier.Dispose(); _magnifier = null; } } catch { }
             try { ClickSuppressor.Uninstall(); } catch { }
 
@@ -583,6 +608,9 @@ namespace EdgePad
                 if (!IsVisible && !_exiting) Show();
             };
 
+            _mini.Pad.VideoPreview = VideoMode.On;
+            _mini.Pad.VideoBand = _engine.S.VideoBand;
+            _mini.Pad.VideoImmersive = _engine.S.VideoImmersive;
             _mini.Show();
             Hide();
             UpdateTrayState();
@@ -942,12 +970,17 @@ namespace EdgePad
             Pad.BandR = _engine.S.BandR;
             Pad.BandT = _engine.S.BandT;
             Pad.BandB = _engine.S.BandB;
+            Pad.VideoPreview = _tab == "video" || VideoMode.On;
+            Pad.VideoBand = _engine.S.VideoBand;
+            Pad.VideoImmersive = _engine.S.VideoImmersive;
             Pad.PalmOn = _engine.S.PalmGuard;
             Pad.PalmX0 = _engine.S.PalmX0;
             Pad.PalmY0 = _engine.S.PalmY0;
             ChkPalm.IsChecked = _engine.S.PalmGuard;
             Pad.BandsChanged -= OnBandsChanged;
             Pad.BandsChanged += OnBandsChanged;
+            Pad.VideoBandChanged -= OnVideoBandChanged;
+            Pad.VideoBandChanged += OnVideoBandChanged;
             Pad.InvalidateVisual();
             _applying = false;
         }
@@ -960,6 +993,13 @@ namespace EdgePad
             _engine.S.BandB = Pad.BandB;
             _engine.S.PalmX0 = Pad.PalmX0;
             _engine.S.PalmY0 = Pad.PalmY0;
+        }
+
+        private void OnVideoBandChanged()
+        {
+            _engine.S.VideoBand = Math.Round(Pad.VideoBand, 2);
+            _engine.S.Save();
+            if (_tab == "video") BuildBindings();
         }
 
         private void OnEnabledChanged(object sender, RoutedEventArgs e)
@@ -1008,13 +1048,7 @@ namespace EdgePad
 
         private void OnReset(object sender, RoutedEventArgs e)
         {
-            var answer = MessageBox.Show(this,
-                "恢复默认会清空当前的手势映射、阈值和手势开关，恢复为初始设置。\n\n"
-                + "WebDAV 同步配置、开机自启、托盘和更新设置会保留。\n\n"
-                + "恢复前会自动备份当前配置到 EdgePad 配置目录；也可以先点「方案 → 导出到文件」手动备份。\n\n"
-                + "确定恢复吗？",
-                "恢复默认设置", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
-            if (answer != MessageBoxResult.Yes) return;
+            if (!ResetConfirmDialog.Show(this, _engine.S)) return;
 
             // 先落盘，保证备份和恢复的是同一份当前配置
             try { _engine.S.Save(); } catch { }
@@ -1055,7 +1089,7 @@ namespace EdgePad
 
         private void SetTab(string tab)
         {
-            _tab = tab == "pad" ? "pad" : tab == "tap" ? "tap" : "edge";
+            _tab = tab == "video" ? "video" : tab == "pad" ? "pad" : tab == "tap" ? "tap" : "edge";
             if (_engine.S.LastTab != _tab) { _engine.S.LastTab = _tab; _engine.S.Save(); }
 
             var accentLight = (Brush)FindResource("AccentLight");
@@ -1063,8 +1097,8 @@ namespace EdgePad
             var activeBg = new SolidColorBrush(Color.FromRgb(0x23, 0x1D, 0x40));
             var activeBd = new SolidColorBrush(Color.FromRgb(0x4A, 0x39, 0x8F));
 
-            Button[] tabs = { TabEdge, TabTap, TabPad };
-            string[] ids = { "edge", "tap", "pad" };
+            Button[] tabs = { TabEdge, TabTap, TabPad, TabVideo };
+            string[] ids = { "edge", "tap", "pad", "video" };
             for (int i = 0; i < tabs.Length; i++)
             {
                 bool on = ids[i] == _tab;
@@ -1073,12 +1107,17 @@ namespace EdgePad
                 tabs[i].Foreground = on ? accentLight : dim;
             }
 
+            SyncPadVideoView();
+
             if (_tab == "edge")
                 TxtHint.Text = "拖动左侧紫色边界线可调整边缘触发带宽度；手指须从带内起手并沿边滑动。\n"
                              + "顶边缘左右滑动默认调节屏幕亮度，左边缘上下滑动默认调节音量。";
             else if (_tab == "tap")
                 TxtHint.Text = "角落为横纵边缘交界区（随边缘带宽度自适应）；角落内滑动仍走边缘滑动。\n"
                              + "同时绑定双击与三击时，双击会等待 0.5 秒三击窗口；右下角默认在防误触区内。";
+            else if (_tab == "video")
+                TxtHint.Text = "视频模式激活时自动放宽边缘带并放行右边缘/右下角，防止掌托误吞音量与下一集。\n"
+                             + "可直接在左侧触控板预览图中拖动四条边界线调整视频模式边缘宽度。";
             else
                 TxtHint.Text = "三指拖动/捏合需先在系统设置中关闭系统三指手势避免冲突；五指停稳约 0.15 秒后可拖动窗口或捏合。\n"
                              + "双指画 L / X / 圈时建议在系统设置中关闭系统双指滚动。";
@@ -1093,6 +1132,12 @@ namespace EdgePad
             var subBrush = (Brush)FindResource("SubText");
             var dimBrush = (Brush)FindResource("Dim");
             var accentBrush = (Brush)FindResource("AccentLight");
+
+            if (_tab == "video")
+            {
+                BuildVideoPanel(textBrush, subBrush, dimBrush, accentBrush);
+                return;
+            }
 
             if (_tab == "pad")
             {
@@ -1322,6 +1367,256 @@ namespace EdgePad
                 var def = BindingDefs.Find(key);
                 string label = def != null ? (def.EdgeName + " " + def.DirName) : key;
                 OnNotify("已更新 " + label + " → " + dlg.Result.Display);
+            }
+        }
+
+        private void BuildVideoPanel(Brush textBrush, Brush subBrush, Brush dimBrush, Brush accentBrush)
+        {
+            var cardBg = new SolidColorBrush(Color.FromRgb(0x16, 0x18, 0x24));
+            var cardBd = new SolidColorBrush(Color.FromRgb(0x26, 0x2A, 0x3F));
+
+            // 1. 视频模式总开关卡片
+            var toggleCard = new Border
+            {
+                Background = VideoMode.On ? new SolidColorBrush(Color.FromRgb(0x17, 0x20, 0x33)) : cardBg,
+                BorderBrush = VideoMode.On ? new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)) : cardBd,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(11),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            var toggleDock = new DockPanel();
+            var swMode = new CheckBox
+            {
+                Style = (Style)FindResource("Switch"),
+                IsChecked = VideoMode.On,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            swMode.Checked += (s, e) => VideoMode.Set(true);
+            swMode.Unchecked += (s, e) => VideoMode.Set(false);
+            DockPanel.SetDock(swMode, Dock.Right);
+            toggleDock.Children.Add(swMode);
+
+            var toggleInfo = new StackPanel();
+            toggleInfo.Children.Add(new TextBlock
+            {
+                Text = VideoMode.On ? "观影交互模式 · 已开启" : "观影交互模式 · 未开启",
+                Foreground = VideoMode.On ? new SolidColorBrush(Color.FromRgb(0x7D, 0xD3, 0xFC)) : textBrush,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold
+            });
+            toggleInfo.Children.Add(new TextBlock
+            {
+                Text = "也可在托盘菜单或任意手势中绑定「视频模式（开/关）」切换",
+                Foreground = dimBrush,
+                FontSize = 11,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+            toggleDock.Children.Add(toggleInfo);
+            toggleCard.Child = toggleDock;
+            BindingsPanel.Children.Add(toggleCard);
+
+            // 2. 参数设置卡片（边缘宽度、播放器策略、夜间亮度、沉浸锁、状态角标）
+            var cfgCard = new Border
+            {
+                Background = cardBg,
+                BorderBrush = cardBd,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(11),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            var cfgStack = new StackPanel();
+
+            // 边缘宽度滑条
+            int bandPct = (int)Math.Round(_engine.S.VideoBand * 100);
+            var bandHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+            var bandValTb = new TextBlock { Text = bandPct + "%", Foreground = accentBrush, FontSize = 11.5, FontWeight = FontWeights.SemiBold };
+            DockPanel.SetDock(bandValTb, Dock.Right);
+            bandHeader.Children.Add(bandValTb);
+            bandHeader.Children.Add(new TextBlock { Text = "视频模式边缘带宽度（自动放宽提升盲操命中率）", Foreground = subBrush, FontSize = 11.5 });
+            cfgStack.Children.Add(bandHeader);
+
+            var bandSlider = new Slider
+            {
+                Minimum = 8,
+                Maximum = 25,
+                TickFrequency = 1,
+                IsSnapToTickEnabled = true,
+                Value = Math.Max(8, Math.Min(25, bandPct)),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            bandSlider.ValueChanged += (s, e) =>
+            {
+                int v = (int)Math.Round(bandSlider.Value);
+                bandValTb.Text = v + "%";
+                _engine.S.VideoBand = v / 100.0;
+                Pad.VideoBand = _engine.S.VideoBand;
+                Pad.InvalidateVisual();
+                _engine.S.Save();
+            };
+            cfgStack.Children.Add(bandSlider);
+
+            // 夜间预设亮度滑条
+            int nightPct = Math.Max(5, Math.Min(80, _engine.S.VideoNightBrightness));
+            var nightHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+            var nightValTb = new TextBlock { Text = nightPct + "%", Foreground = accentBrush, FontSize = 11.5, FontWeight = FontWeights.SemiBold };
+            DockPanel.SetDock(nightValTb, Dock.Right);
+            nightHeader.Children.Add(nightValTb);
+            nightHeader.Children.Add(new TextBlock { Text = "左边缘双击 · 夜间预设亮度", Foreground = subBrush, FontSize = 11.5 });
+            cfgStack.Children.Add(nightHeader);
+
+            var nightSlider = new Slider
+            {
+                Minimum = 10,
+                Maximum = 60,
+                TickFrequency = 5,
+                IsSnapToTickEnabled = true,
+                Value = Math.Max(10, Math.Min(60, nightPct)),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            nightSlider.ValueChanged += (s, e) =>
+            {
+                int v = (int)Math.Round(nightSlider.Value);
+                nightValTb.Text = v + "%";
+                _engine.S.VideoNightBrightness = v;
+                _engine.S.Save();
+            };
+            cfgStack.Children.Add(nightSlider);
+
+            // 播放器快捷键策略
+            var playerRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var presets = new (string Id, string Name)[]
+            {
+                ("auto", "自动识别前台播放器"),
+                ("globalspeed", "浏览器 + Global Speed"),
+                ("browser", "浏览器（B站 / YouTube）"),
+                ("potplayer", "PotPlayer"),
+                ("vlc", "VLC"),
+                ("mpv", "mpv"),
+                ("system", "系统媒体播放器"),
+                ("generic", "通用媒体键")
+            };
+            var combo = new ComboBox
+            {
+                Width = 178,
+                FontSize = 11.5,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            int selIdx = 0;
+            for (int i = 0; i < presets.Length; i++)
+            {
+                combo.Items.Add(presets[i].Name);
+                if (string.Equals(_engine.S.VideoPlayerPreset, presets[i].Id, StringComparison.OrdinalIgnoreCase))
+                    selIdx = i;
+            }
+            combo.SelectedIndex = selIdx;
+            combo.SelectionChanged += (s, e) =>
+            {
+                if (combo.SelectedIndex < 0 || combo.SelectedIndex >= presets.Length) return;
+                _engine.S.VideoPlayerPreset = presets[combo.SelectedIndex].Id;
+                _engine.S.Save();
+            };
+            DockPanel.SetDock(combo, Dock.Right);
+            playerRow.Children.Add(combo);
+            playerRow.Children.Add(new TextBlock
+            {
+                Text = "快捷键后端策略",
+                Foreground = subBrush,
+                FontSize = 11.5,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            cfgStack.Children.Add(playerRow);
+
+            // 全板沉浸锁
+            var chkImm = new CheckBox
+            {
+                Content = "全板沉浸锁（屏蔽中央区单指光标，整板映射观影手势）",
+                IsChecked = _engine.S.VideoImmersive,
+                Foreground = textBrush,
+                FontSize = 11.5,
+                Margin = new Thickness(0, 0, 0, 7)
+            };
+            chkImm.Checked += (s, e) =>
+            {
+                _engine.S.VideoImmersive = true;
+                Pad.VideoImmersive = true;
+                Pad.InvalidateVisual();
+                VideoBadge.Sync(VideoMode.On && _engine.S.VideoStatusBadge, true);
+                _engine.S.Save();
+            };
+            chkImm.Unchecked += (s, e) =>
+            {
+                _engine.S.VideoImmersive = false;
+                Pad.VideoImmersive = false;
+                Pad.InvalidateVisual();
+                VideoBadge.Sync(VideoMode.On && _engine.S.VideoStatusBadge, false);
+                _engine.S.Save();
+            };
+            cfgStack.Children.Add(chkImm);
+
+            // 屏幕角落状态角标
+            var chkBadge = new CheckBox
+            {
+                Content = "激活时在屏幕右上角显示低透明度状态角标（防迷路）",
+                IsChecked = _engine.S.VideoStatusBadge,
+                Foreground = textBrush,
+                FontSize = 11.5
+            };
+            chkBadge.Checked += (s, e) =>
+            {
+                _engine.S.VideoStatusBadge = true;
+                VideoBadge.Sync(VideoMode.On, _engine.S.VideoImmersive);
+                _engine.S.Save();
+            };
+            chkBadge.Unchecked += (s, e) =>
+            {
+                _engine.S.VideoStatusBadge = false;
+                VideoBadge.HideBadge();
+                _engine.S.Save();
+            };
+            cfgStack.Children.Add(chkBadge);
+
+            cfgCard.Child = cfgStack;
+            BindingsPanel.Children.Add(cfgCard);
+
+            // 3. 9 分区功能速查表
+            BindingsPanel.Children.Add(new TextBlock
+            {
+                Text = "9 分区观影手势映射",
+                Foreground = dimBrush,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(4, 2, 0, 6)
+            });
+
+            var rows = new (string Zone, string Desc)[]
+            {
+                ("底边缘 B", "左右拖动速度分级快进退（SMTC / 方向键自动回退）· 双击播放/暂停"),
+                ("左边缘 L", "上下滑动调屏幕亮度 · 双击切换夜间预设亮度"),
+                ("右边缘 R", "上下滑动调系统音量 · 双击静音切换"),
+                ("顶边缘 T", "左右滑动棘轮分档倍速（0.75×–2.0×）· 双击重置 1.0×"),
+                ("左上 / 右上角", "TL 双击全屏切换 · TR 双击退出视频模式"),
+                ("左下 / 右下角", "BL 双击上一集 · BR 双击下一集（自动放行掌托区）"),
+                ("中央全板 PAD", "默认保留光标 · 双指长按 350ms 临时 2× · 双指捏合全屏 · 三指左右滑切集")
+            };
+
+            foreach (var r in rows)
+            {
+                var item = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromRgb(0x13, 0x15, 0x20)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(0x22, 0x25, 0x36)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(10, 7, 10, 7),
+                    Margin = new Thickness(0, 0, 0, 6)
+                };
+                var sp = new StackPanel();
+                sp.Children.Add(new TextBlock { Text = r.Zone, Foreground = accentBrush, FontSize = 11.5, FontWeight = FontWeights.SemiBold });
+                sp.Children.Add(new TextBlock { Text = r.Desc, Foreground = subBrush, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+                item.Child = sp;
+                BindingsPanel.Children.Add(item);
             }
         }
     }

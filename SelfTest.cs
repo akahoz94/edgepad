@@ -665,6 +665,172 @@ namespace EdgePad
             CheckBool(sb, "视频模式可绑定手势切换", () => VideoMode.On, "视频模式动作没有切换");
             VideoMode.Set(false);
 
+            // BU4 视频模式 9 分区交互 + 掌托区放行（BR 角落 & R 下半段）
+            {
+                var vActs = new List<string>();
+                Action<string, string> rec = (id, det) => vActs.Add(id);
+                VideoMode.ActionExecuted += rec;
+                VideoMode.Set(true);
+                try
+                {
+                    long t = 1000;
+                    // R 右边缘下半段（处于默认 PalmGuard 内）上滑应放行并调音量
+                    Play(e =>
+                    {
+                        Feed(e, 1, 1720, 1050); t += 20;
+                        Feed(e, 1, 1720, 960); t += 20;
+                        Feed(e, 0, 0, 0);
+                    }, null, () => t, true);
+
+                    // T 顶边缘右滑棘轮倍速
+                    Play(e =>
+                    {
+                        Feed(e, 1, 600, 60); t += 20;
+                        Feed(e, 1, 900, 60); t += 20;
+                        Feed(e, 0, 0, 0);
+                    }, null, () => t, true);
+
+                    // BR 右下角双击（处于默认 PalmGuard 内）应放行并触发下一集
+                    t = 2000;
+                    Play(e =>
+                    {
+                        Hold(e, 1720, 1210, 4, ref t, 10);
+                        Lift(e, ref t, 10);
+                        t += 80;
+                        Hold(e, 1720, 1210, 4, ref t, 10);
+                        Lift(e, ref t, 10);
+                    }, null, () => t, true);
+
+                    // TR 右上角双击应退出视频模式
+                    t = 3000;
+                    Play(e =>
+                    {
+                        Hold(e, 1720, 60, 4, ref t, 10);
+                        Lift(e, ref t, 10);
+                        t += 80;
+                        Hold(e, 1720, 60, 4, ref t, 10);
+                        Lift(e, ref t, 10);
+                    }, null, () => t, true);
+
+                    CheckBool(sb, "视频模式 9 分区与掌托放行",
+                        () => vActs.Contains("video.volume")
+                           && vActs.Contains("video.speed")
+                           && vActs.Contains("video.next")
+                           && vActs.Contains("video.exit")
+                           && !VideoMode.On,
+                        "实际触发=" + string.Join(",", vActs) + " On=" + VideoMode.On);
+                }
+                finally
+                {
+                    VideoMode.ActionExecuted -= rec;
+                    VideoMode.Set(false);
+                }
+            }
+
+            // BU5 视频模式多指：双指长按 350ms 临时 2×（抬手恢复）+ 三指右滑切集
+            {
+                var vActs = new List<string>();
+                Action<string, string> rec = (id, det) => vActs.Add(id);
+                VideoMode.ActionExecuted += rec;
+                VideoMode.Set(true);
+                try
+                {
+                    long t = 1000;
+                    Play(e =>
+                    {
+                        var two = new List<Contact> { new Contact { Id = 1, X = 700, Y = 600 }, new Contact { Id = 2, X = 900, Y = 600 } };
+                        e.OnSample(two, 2, 1800, 1275);
+                        t += 380;
+                        e.OnSample(two, 2, 1800, 1275);
+                        t += 20;
+                        e.OnSample(new List<Contact>(), 0, 1800, 1275);
+
+                        t += 100;
+                        var three0 = new List<Contact> { new Contact { Id = 1, X = 600, Y = 600 }, new Contact { Id = 2, X = 700, Y = 600 }, new Contact { Id = 3, X = 800, Y = 600 } };
+                        var three1 = new List<Contact> { new Contact { Id = 1, X = 900, Y = 600 }, new Contact { Id = 2, X = 1000, Y = 600 }, new Contact { Id = 3, X = 1100, Y = 600 } };
+                        e.OnSample(three0, 3, 1800, 1275);
+                        t += 40;
+                        e.OnSample(three1, 3, 1800, 1275);
+                        t += 20;
+                        e.OnSample(new List<Contact>(), 0, 1800, 1275);
+                    }, null, () => t, true);
+
+                    CheckBool(sb, "视频模式双指长按 2× 与三指切集",
+                        () => vActs.Contains("video.temp2x.begin")
+                           && vActs.Contains("video.temp2x.end")
+                           && vActs.Contains("video.next"),
+                        "实际触发=" + string.Join(",", vActs));
+                }
+                finally
+                {
+                    VideoMode.ActionExecuted -= rec;
+                    VideoMode.Set(false);
+                }
+            }
+
+            // BU6 视频模式播放器识别与 OEM 快捷键解析
+            CheckBool(sb, "视频模式播放器策略与 OEM 键映射",
+                () =>
+                {
+                    var prev = VideoMode.ForegroundProcessResolver;
+                    try
+                    {
+                        VideoMode.ForegroundProcessResolver = () => "chrome";
+                        bool b1 = VideoMode.DetectPlayer("auto") == VideoPlayerKind.Browser;
+                        VideoMode.ForegroundProcessResolver = () => "PotPlayerMini64";
+                        bool b2 = VideoMode.DetectPlayer("auto") == VideoPlayerKind.PotPlayer;
+                        VideoMode.ForegroundProcessResolver = () => "vlc";
+                        bool b3 = VideoMode.DetectPlayer("auto") == VideoPlayerKind.Vlc;
+                        VideoMode.ForegroundProcessResolver = () => "mpv";
+                        bool b4 = VideoMode.DetectPlayer("auto") == VideoPlayerKind.Mpv;
+                        bool keys = KeySender.BuildChord("Shift+.") != null
+                                 && KeySender.BuildChord("Shift+,") != null
+                                 && KeySender.BuildChord("[") != null
+                                 && KeySender.BuildChord("]") != null;
+                        return b1 && b2 && b3 && b4 && keys;
+                    }
+                    finally { VideoMode.ForegroundProcessResolver = prev; }
+                },
+                "播放器策略或 OEM 快捷键映射异常");
+
+            // BU7 浏览器窗口标题识别站点（B站 [ / ] 切集、YouTube Shift+N/P、腾讯视频识别）
+            CheckBool(sb, "浏览器站点标题识别与 B 站切集键",
+                () =>
+                {
+                    var prevProc = VideoMode.ForegroundProcessResolver;
+                    var prevTitle = VideoMode.ForegroundTitleResolver;
+                    var details = new List<string>();
+                    Action<string, string> rec = (id, det) => details.Add(id + "=" + det);
+                    VideoMode.ActionExecuted += rec;
+                    try
+                    {
+                        VideoMode.ForegroundProcessResolver = () => "msedge";
+                        VideoMode.ForegroundTitleResolver = () => "某视频_哔哩哔哩_bilibili - Microsoft Edge";
+                        bool s1 = VideoMode.DetectWebSite(VideoPlayerKind.Browser) == VideoWebSite.Bilibili;
+                        VideoMode.PrevEpisode("auto", true);
+                        VideoMode.NextEpisode("auto", true);
+
+                        VideoMode.ForegroundTitleResolver = () => "测试剧集 - 腾讯视频 - Microsoft Edge";
+                        bool s2 = VideoMode.DetectWebSite(VideoPlayerKind.Browser) == VideoWebSite.TencentVideo;
+
+                        VideoMode.ForegroundTitleResolver = () => "Test Video - YouTube - Microsoft Edge";
+                        bool s3 = VideoMode.DetectWebSite(VideoPlayerKind.Browser) == VideoWebSite.YouTube;
+                        VideoMode.NextEpisode("auto", true);
+
+                        return s1 && s2 && s3
+                            && details.Contains("video.prev=Bilibili:[")
+                            && details.Contains("video.next=Bilibili:]")
+                            && details.Contains("video.next=YouTube:Shift+N");
+                    }
+                    finally
+                    {
+                        VideoMode.ActionExecuted -= rec;
+                        VideoMode.ForegroundProcessResolver = prevProc;
+                        VideoMode.ForegroundTitleResolver = prevTitle;
+                    }
+                },
+                "站点识别或 B 站/YouTube 切集映射异常");
+
             // BV 双指画 L → PAD.l
             Check(sb, "双指画 L 触发", Play(e =>
             {
