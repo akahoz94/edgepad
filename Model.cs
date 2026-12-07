@@ -188,7 +188,7 @@ namespace EdgePad
         public bool TypingPauseAll { get; set; } = true; // 打字期间暂停全部手势
         public bool SuppressEdgeTapClick { get; set; } = true; // 边缘双击时屏蔽系统的点按点击
         public bool ShakeCursor { get; set; } = true;          // 仿 macOS：快速晃动鼠标/光标自动放大定位
-        public bool StartWithWindows { get; set; }              // 开机自启（写 HKCU Run，带 --tray 静默启动）
+        public bool StartWithWindows { get; set; } = true;      // 开机自启（默认开启，写 HKCU Run，带 --tray 静默启动；用户可随时关闭）
         public bool MinimizeToTray { get; set; } = true;        // 最小化 / 关窗时收进托盘
         public bool AutoCheckUpdates { get; set; } = true;      // 启动后自动去 GitHub 查新版本
         public int Schema { get; set; }                         // 配置版本，用来做一次性迁移（0 = 老配置）
@@ -204,6 +204,7 @@ namespace EdgePad
         private string _fingerprint;                            // 上次保存时的手势方案指纹
 
         public Dictionary<string, ActionSpec> Bindings { get; set; } = new Dictionary<string, ActionSpec>(StringComparer.Ordinal);
+        public RadialSettings Radial { get; set; } = RadialSettings.CreateDefault();
 
         public static string Path
         {
@@ -366,6 +367,8 @@ namespace EdgePad
                 if (!s.Bindings.ContainsKey(kv.Key) || s.Bindings[kv.Key] == null)
                     s.Bindings[kv.Key] = kv.Value;
             }
+            if (s.Radial == null) s.Radial = RadialSettings.CreateDefault();
+            else s.Radial.EnsureValid();
 
             if (s.ProfileSavedAt == default(DateTime))
             {

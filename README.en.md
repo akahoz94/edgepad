@@ -2,7 +2,7 @@
 
 **简体中文** ｜ **English**
 
-Give a Windows Precision Touchpad the edge gestures Windows never shipped: **edge swipes (volume, scroll, screen brightness, back/forward), corner double/triple taps, three- & five-finger drag/pinch, two-finger L/X drawing** — read straight off the trackpad, with no vendor driver and no system settings touched.
+Give a Windows Precision Touchpad the edge gestures Windows never shipped: **edge swipes (volume, scroll, screen brightness, back/forward), corner double/triple taps, three- & five-finger drag/pinch, two-finger L/X drawing, per-app two-finger radial menu, 9-zone video mode, and a 5×4 virtual numpad** — read straight off the trackpad, with no vendor driver and no system settings touched.
 
 Built and verified on an Apple Magic Trackpad 2 (USB / PTP mode). Any trackpad that exposes a PTP collection (Usage Page `0x0D` / Usage `0x05`) should work.
 
@@ -57,6 +57,11 @@ a **double/triple tap** uses the corner action. The bottom-right corner sits ins
 - **Lives in the tray**: keeps working when minimized to the tray; optional run-at-login
 - **Single instance**: double-clicking `EdgePad.exe` again does not open a second window — it brings the existing one (even if hidden in the tray) to the front
 - **One-click updates**: silently checks GitHub Releases 8 seconds after startup (can be turned off), or use the "Check for updates" button in the status bar; when a new version exists, one click downloads it, verifies SHA256, replaces the exe in place and restarts — settings and gesture mappings are kept
+- **Two-finger radial menu (per-app Clutch + Marking Menu)**:
+  - **Conflict-free trigger**: hold one finger still on the middle of the bottom edge (240 ms default) to pop a click-through radial HUD and freeze the cursor; swiping horizontally before the hold threshold still triggers normal bottom-edge swipes. Touching down a second finger while the thumb is on the bottom edge opens the menu with **zero wait**.
+  - **Relative vector & two-layer arc**: the second finger's touchdown point becomes the relative center, with three radius rings — center deadzone (cancel), 8-sector inner ring, and a local 2nd-layer arc (up to 4 sub-items) that expands only for the active sector. Pops centered at the cursor (auto-clamped to screen bounds) or screen center.
+  - **Release & repeat**: lifting the selector finger executes immediately and keeps the menu open for rapid repeats while the thumb remains down (optional auto-close after single execution).
+  - **Per-app priority + slot inheritance**: ships with **Global** plus **Browser / Excel / PowerPoint / Word / VS Code** presets, with smart WPS Office All-in-One document detection (spreadsheets / presentations / documents). Empty app slots inherit from Global, and sectors can bind chords, multi-step sequences, commands, or reuse any built-in gesture action.
 - **Video mode (9-zone viewing interaction)**: manual toggle via tray menu, any bound gesture, or the "Video Mode" tab. When active, edge bands widen automatically (15% default, resizable right on the pad preview), the palm zone releases the right edge & bottom-right corner, both main & mini pad views switch to the 9-zone layout, and a low-opacity click-through badge appears in the top-right corner:
   - **Bottom edge**: velocity-tiered seek (SMTC first, automatic 120ms-throttled arrow-key fallback) · double tap = play/pause
   - **Left / Right edge**: vertical swipe = brightness / volume · double tap = night brightness preset / mute
@@ -116,6 +121,9 @@ dotnet publish -c Release -r win-x64 --self-contained true \
 | `TouchpadSource.cs` | Enumerates PTP collections, decodes HID reports into contacts |
 | `Updates.cs` | GitHub Release check, download + SHA256 verification, in-place exe replace & restart |
 | `VideoMode.cs` | 9-zone video mode: hybrid SMTC + player/site/Global Speed backend, speed ratchet & temp 2× |
+| `NumpadMode.cs` / `NumpadOverlay.xaml*` | 5×4 virtual touchpad numpad and bottom-right live HUD overlay |
+| `RadialMenuMode.cs` / `RadialConfig.cs` / `RadialOverlay.xaml*` / `RadialSectorDialog.cs` | Per-app two-layer radial menu: state machine, slot inheritance, click-through HUD & sector editor |
+| `ForegroundApp.cs` | Shared foreground window detector (including WPS All-in-One sub-app resolution & window maximize/topmost) |
 | `SearchCombo.cs` | Searchable dropdown for action binding (Chinese / English / pinyin fuzzy match) |
 | `GestureProfile.cs` | Export/import model for gesture profiles: validation, unknown-action fallback, clamping |
 | `ProfileDialog.cs` | "Profile" dialog: local JSON import/export + WebDAV upload / download / sync |

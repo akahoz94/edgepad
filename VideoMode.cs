@@ -196,17 +196,7 @@ namespace EdgePad
                 try { return ForegroundProcessResolver() ?? ""; }
                 catch { return ""; }
             }
-            try
-            {
-                IntPtr hwnd = Native.GetForegroundWindow();
-                if (hwnd == IntPtr.Zero) return "";
-                uint pid;
-                Native.GetWindowThreadProcessId(hwnd, out pid);
-                if (pid == 0) return "";
-                using (var proc = Process.GetProcessById((int)pid))
-                    return proc.ProcessName ?? "";
-            }
-            catch { return ""; }
+            return ForegroundApp.GetProcessName();
         }
 
         private static string GetForegroundWindowTitle()
@@ -216,15 +206,7 @@ namespace EdgePad
                 try { return ForegroundTitleResolver() ?? ""; }
                 catch { return ""; }
             }
-            try
-            {
-                IntPtr hwnd = Native.GetForegroundWindow();
-                if (hwnd == IntPtr.Zero) return "";
-                var sb = new System.Text.StringBuilder(256);
-                Native.GetWindowTextW(hwnd, sb, sb.Capacity);
-                return sb.ToString();
-            }
-            catch { return ""; }
+            return ForegroundApp.GetWindowTitle();
         }
 
         /// <summary>根据浏览器窗口标题识别具体视频网站，以匹配站点原生快捷键。</summary>

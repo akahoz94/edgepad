@@ -287,6 +287,10 @@ namespace EdgePad
             long now = Now();
             TryFirePendingDouble(now);
             if (NumpadMode.On) NumpadMode.Tick(now, S, DryRun);
+            if (RadialMenuMode.Tick(now, S, DryRun))
+            {
+                if (_down) Reset();
+            }
             if (VideoMode.On) VideoMode.Tick(now, DryRun);
             if (now - _lastSampleMs <= 80) return;
             if (_twoActive) FinishTwo(_lastSampleMs);
@@ -361,7 +365,7 @@ namespace EdgePad
         {
             long now = Now();
 
-            // 数字小键盘模式：最高优先级拦截（高于视频模式与边缘手势，且不受右下角 PalmGuard 与自身按键 TypingGuard 干扰）
+            // 数字小键盘模式：最高优先级拦截（高于圆盘、视频模式与边缘手势，且不受右下角 PalmGuard 与自身按键 TypingGuard 干扰）
             if (NumpadMode.On)
             {
                 if (!S.Enabled)
@@ -374,6 +378,22 @@ namespace EdgePad
                 if (_threeDragging) EndThreeDrag();
                 _lastSampleMs = now;
                 NumpadMode.HandleSample(contacts, cc, maxX, maxY, now, S, DryRun);
+                return;
+            }
+
+            // 圆盘菜单（已呼出态）：次高优先级完整接管，不受防误触与打字暂停打断
+            if (RadialMenuMode.Active)
+            {
+                if (!S.Enabled)
+                {
+                    RadialMenuMode.Close("总开关关闭");
+                    return;
+                }
+                if (_down || _fiveActive || _threeActive) Reset();
+                if (_dragging) EndDrag();
+                if (_threeDragging) EndThreeDrag();
+                _lastSampleMs = now;
+                RadialMenuMode.HandleSample(contacts, cc, maxX, maxY, now, S, DryRun);
                 return;
             }
 
@@ -406,6 +426,14 @@ namespace EdgePad
 
             if (_down && now - _lastSampleMs > 80) EndGesture(_lastSampleMs);
             _lastSampleMs = now;
+
+            // 圆盘菜单触发监测（底边缘中段单指长按 / 第二指零等待快开）
+            if (RadialMenuMode.HandleSample(contacts, ccEff, maxX, maxY, now, S, DryRun))
+            {
+                if (_down || _fiveActive || _threeActive) Reset();
+                if (_twoActive) { _twoActive = false; _twoX.Clear(); _twoY.Clear(); }
+                return;
+            }
 
             // 双指轨迹：手一离开两根指头就结算（必须放在 n==0 提前返回之前）
             if (_twoActive && n != 2) FinishTwo(now);
@@ -543,6 +571,8 @@ namespace EdgePad
             }
 
             if (!_armed) return;
+
+            if (_frozen && !DryRun && S.FreezeCursor) ClickSuppressor.FreezePointer(160);
 
             _rx = contacts[0].X; _ry = contacts[0].Y;
 
@@ -1449,10 +1479,12 @@ namespace EdgePad
 
         private void Freeze()
         {
+            if (!DryRun) ClickSuppressor.FreezePointer(160);
             Native.POINT p;
             if (!Native.GetCursorPos(out p)) return;
             var r = new Native.RECT { Left = p.X, Top = p.Y, Right = p.X + 1, Bottom = p.Y + 1 };
             if (Native.ClipCursor(ref r)) _frozen = true;
+            else if (!DryRun) _frozen = true;
         }
 
         private void ReleaseFreeze()
@@ -1460,6 +1492,7 @@ namespace EdgePad
             if (_frozen)
             {
                 Native.ClipCursor(IntPtr.Zero);
+                if (!DryRun) ClickSuppressor.DisarmPointerFreeze();
                 _frozen = false;
             }
         }
@@ -1467,6 +1500,7 @@ namespace EdgePad
         public void Shutdown()
         {
             if (NumpadMode.On) NumpadMode.Set(false);
+            RadialMenuMode.ResetAll();
             EndDrag();
             EndThreeDrag();
             Reset();
@@ -1495,6 +1529,7 @@ namespace EdgePad
             m["MediaNext"] = 0xB0; m["MediaPrev"] = 0xB1; m["MediaPlayPause"] = 0xB3;
             m[","] = 0xBC; m["."] = 0xBE; m["["] = 0xDB; m["]"] = 0xDD;
             m["-"] = 0xBD; m["="] = 0xBB; m["/"] = 0xBF; m[";"] = 0xBA; m["'"] = 0xDE; m["\\"] = 0xDC;
+            m["`"] = 0xC0; m["Oem3"] = 0xC0; m["+"] = 0xBB;
             for (int i = 0; i < 10; i++) m["Num" + i] = (ushort)(0x60 + i);
             m["NumMultiply"] = 0x6A; m["NumAdd"] = 0x6B; m["NumSubtract"] = 0x6D; m["NumDecimal"] = 0x6E; m["NumDivide"] = 0x6F;
             for (int i = 1; i <= 12; i++) m["F" + i] = (ushort)(0x70 + i - 1);
@@ -1534,6 +1569,7 @@ namespace EdgePad
                 case Key.OemOpenBrackets: return "[";
                 case Key.OemCloseBrackets: return "]";
                 case Key.OemPipe: return "\\";
+                case Key.Oem3: return "`";
             }
             return null;
         }
@@ -1661,22 +1697,178 @@ namespace EdgePad
             return true;
         }
 
-        /// <summary>把组合键展开成一次 SendInput 的按键序列（按下修饰键 → 主键 → 抬起），整批原子提交。</summary>
-        public static Native.INPUT[] BuildChord(string spec)
+        /// <summary>
+        /// 分阶段注入组合键（修饰键按下 → 15ms → 主键按下 → 15ms → 主键抬起 → 12ms → 修饰键抬起）。
+        /// 解决 Qt（如 WPS Office）/ Electron / Office 等应用异步读取 GetKeyState 时，
+        /// 0ms 单批 SendInput 导致修饰键已被抬起、快捷键失效的问题。
+        /// </summary>
+        public static bool SendChordStaged(string spec)
         {
-            if (string.IsNullOrWhiteSpace(spec)) return null;
+            List<ushort> mods;
+            ushort key;
+            if (!ParseChord(spec, out mods, out key)) return false;
+
+            System.Threading.Tasks.Task.Run(() => SendChordStagedSync(mods, key));
+            return true;
+        }
+
+        /// <summary>按分号依次分阶段发送多步快捷键序列（如 "Ctrl+L;Ctrl+C"）。</summary>
+        public static bool SendChordSequenceStaged(string seq)
+        {
+            if (string.IsNullOrWhiteSpace(seq)) return false;
+            string[] parts = seq.Split(';');
+            var steps = new List<(List<ushort> Mods, ushort Key)>();
+            foreach (var raw in parts)
+            {
+                string step = raw.Trim();
+                if (step.Length == 0) continue;
+                List<ushort> mods;
+                ushort key;
+                if (!ParseChord(step, out mods, out key)) return false;
+                steps.Add((mods, key));
+            }
+            if (steps.Count == 0) return false;
+
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                for (int i = 0; i < steps.Count; i++)
+                {
+                    if (i > 0) System.Threading.Thread.Sleep(65);
+                    SendChordStagedSync(steps[i].Mods, steps[i].Key);
+                }
+            });
+            return true;
+        }
+
+        private static void SendChordStagedSync(List<ushort> mods, ushort key)
+        {
+            const uint WM_IME_CONTROL = 0x0283;
+            const int IMC_GETCONVERSIONMODE = 0x0001;
+            const int IMC_SETCONVERSIONMODE = 0x0002;
+            const int IMC_GETOPENSTATUS = 0x0005;
+            const int IMC_SETOPENSTATUS = 0x0006;
+            const uint SMTO_ABORTIFHUNG = 0x0002;
+
+            IntPtr imeWnd = IntPtr.Zero;
+            long prevOpen = 0, prevConv = 0;
+            bool switched = false;
+
+            // 若当前焦点处于中文输入法开启态（如 WPS 文字 + 微信输入法/微软拼音），临时切英文发送再恢复，避免组合键被输入法吞掉
+            try
+            {
+                IntPtr fg = Native.GetForegroundWindow();
+                if (fg != IntPtr.Zero)
+                {
+                    IntPtr target = fg;
+                    uint pid;
+                    uint tid = Native.GetWindowThreadProcessId(fg, out pid);
+                    if (tid != 0)
+                    {
+                        var gti = new Native.GUITHREADINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.GUITHREADINFO)) };
+                        if (Native.GetGUIThreadInfo(tid, ref gti) && gti.hwndFocus != IntPtr.Zero)
+                            target = gti.hwndFocus;
+                    }
+
+                    imeWnd = Native.ImmGetDefaultIMEWnd(target);
+                    if (imeWnd == IntPtr.Zero && target != fg)
+                        imeWnd = Native.ImmGetDefaultIMEWnd(fg);
+
+                    if (imeWnd != IntPtr.Zero)
+                    {
+                        IntPtr rOpen, rConv, rTmp;
+                        bool okOpen = Native.SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETOPENSTATUS, IntPtr.Zero, SMTO_ABORTIFHUNG, 60, out rOpen) != IntPtr.Zero;
+                        bool okConv = Native.SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETCONVERSIONMODE, IntPtr.Zero, SMTO_ABORTIFHUNG, 60, out rConv) != IntPtr.Zero;
+                        prevOpen = okOpen ? rOpen.ToInt64() : 0;
+                        prevConv = okConv ? rConv.ToInt64() : 0;
+
+                        if ((okOpen && prevOpen != 0) || (okConv && (prevConv & 1) != 0))
+                        {
+                            Native.SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETCONVERSIONMODE, (IntPtr)(prevConv & ~1L), SMTO_ABORTIFHUNG, 60, out rTmp);
+                            Native.SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETOPENSTATUS, IntPtr.Zero, SMTO_ABORTIFHUNG, 60, out rTmp);
+                            switched = true;
+                            System.Threading.Thread.Sleep(15);
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            // 逐个按下修饰键（使用标准 VK_CONTROL/VK_SHIFT/VK_MENU + 硬件扫描码，兼容 WPS 文字 / Qt / Office 3 键组合）
+            if (mods != null && mods.Count > 0)
+            {
+                for (int i = 0; i < mods.Count; i++)
+                {
+                    ushort mvk = NormalizeStagedModifier(mods[i]);
+                    Injector.Post(new[] { KeyInput(mvk, true) });
+                    Injector.Flush(50);
+                    System.Threading.Thread.Sleep(12);
+                }
+            }
+
+            Injector.Post(new[] { KeyInput(key, true) });
+            Injector.Flush(50);
+            System.Threading.Thread.Sleep(18);
+
+            Injector.Post(new[] { KeyInput(key, false) });
+            Injector.Flush(50);
+
+            if (mods != null && mods.Count > 0)
+            {
+                System.Threading.Thread.Sleep(12);
+                for (int i = mods.Count - 1; i >= 0; i--)
+                {
+                    ushort mvk = NormalizeStagedModifier(mods[i]);
+                    Injector.Post(new[] { KeyInput(mvk, false) });
+                    Injector.Flush(50);
+                    if (i > 0) System.Threading.Thread.Sleep(10);
+                }
+            }
+
+            if (switched && imeWnd != IntPtr.Zero)
+            {
+                try
+                {
+                    System.Threading.Thread.Sleep(30);
+                    IntPtr rTmp;
+                    Native.SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETOPENSTATUS, (IntPtr)prevOpen, SMTO_ABORTIFHUNG, 60, out rTmp);
+                    Native.SendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETCONVERSIONMODE, (IntPtr)prevConv, SMTO_ABORTIFHUNG, 60, out rTmp);
+                }
+                catch { }
+            }
+        }
+
+        private static ushort NormalizeStagedModifier(ushort vk)
+        {
+            if (vk == 0xA2 || vk == 0xA3) return 0x11; // VK_CONTROL
+            if (vk == 0xA0 || vk == 0xA1) return 0x10; // VK_SHIFT
+            if (vk == 0xA4 || vk == 0xA5) return 0x12; // VK_MENU (Alt)
+            return vk;
+        }
+
+        private static bool ParseChord(string spec, out List<ushort> mods, out ushort key)
+        {
+            mods = null;
+            key = 0;
+            if (string.IsNullOrWhiteSpace(spec)) return false;
             string[] parts = spec.Split('+');
-            var mods = new List<ushort>();
-            ushort key = 0;
+            mods = new List<ushort>();
             for (int i = 0; i < parts.Length; i++)
             {
                 string t = parts[i].Trim();
                 if (t.Length == 0) continue;
                 ushort vk;
                 if (!Map.TryGetValue(t, out vk)) vk = 0;
-                if (i == parts.Length - 1) key = vk; else mods.Add(vk);
+                if (i == parts.Length - 1) key = vk; else if (vk != 0) mods.Add(vk);
             }
-            if (key == 0) return null;
+            return key != 0;
+        }
+
+        /// <summary>把组合键展开成一次 SendInput 的按键序列（按下修饰键 → 主键 → 抬起），整批原子提交。</summary>
+        public static Native.INPUT[] BuildChord(string spec)
+        {
+            List<ushort> mods;
+            ushort key;
+            if (!ParseChord(spec, out mods, out key)) return null;
 
             var batch = new List<Native.INPUT>(mods.Count * 2 + 2);
             foreach (var m in mods) batch.Add(KeyInput(m, true));
@@ -1686,13 +1878,25 @@ namespace EdgePad
             return batch.ToArray();
         }
 
+        private static bool IsExtendedKey(ushort vk)
+        {
+            return (vk >= 0x21 && vk <= 0x28)   // PgUp, PgDn, End, Home, Left, Up, Right, Down
+                || vk == 0x2C                   // PrintScreen
+                || vk == 0x2D || vk == 0x2E     // Insert, Delete
+                || vk == 0x5B || vk == 0x5C || vk == 0x5D // LWin, RWin, Apps
+                || vk == 0x6F                   // NumDivide
+                || vk == 0xA3 || vk == 0xA5;    // RControl, RMenu
+        }
+
         private static Native.INPUT KeyInput(ushort vk, bool down)
         {
             var arr = new Native.INPUT[1];
             arr[0].type = 1;
             arr[0].u.ki.wVk = vk;
             arr[0].u.ki.wScan = (ushort)Native.MapVirtualKey(vk, 0);
-            arr[0].u.ki.dwFlags = down ? 0u : 0x0002u;
+            uint flags = down ? 0u : 0x0002u;
+            if (IsExtendedKey(vk)) flags |= 0x0001u; // KEYEVENTF_EXTENDEDKEY
+            arr[0].u.ki.dwFlags = flags;
             return arr[0];
         }
     }

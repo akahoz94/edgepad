@@ -23,6 +23,7 @@ namespace EdgePad
         public DateTime SavedAt { get; set; } = DateTime.UtcNow;
 
         public Dictionary<string, ActionSpec> Bindings { get; set; } = new Dictionary<string, ActionSpec>(StringComparer.Ordinal);
+        public RadialSettings Radial { get; set; }
 
         public bool Enabled { get; set; } = true;
         public bool FreezeCursor { get; set; } = true;
@@ -97,6 +98,7 @@ namespace EdgePad
             p.ScrollStep = s.ScrollStep;
             p.TypingQuietMs = s.TypingQuietMs;
             p.DragGain = s.DragGain;
+            p.Radial = s.Radial != null ? s.Radial.Clone() : RadialSettings.CreateDefault();
             return p;
         }
 
@@ -118,6 +120,11 @@ namespace EdgePad
             }
 
             s.Bindings = merged;
+            if (Radial != null)
+            {
+                s.Radial = Radial.Clone();
+                s.Radial.EnsureValid();
+            }
             s.Enabled = Enabled;
             s.FreezeCursor = FreezeCursor;
             s.SnapEdges = SnapEdges;

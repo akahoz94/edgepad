@@ -1541,6 +1541,22 @@ namespace EdgePad
                     && s2.Get("PAD.drag3").Kind == "middledrag";
             }, "middleclick 触发或方案序列化异常");
 
+            // CM4 开机自启默认开启，用户关闭并保存后重新加载保持关闭
+            CheckBool(sb, "开机自启默认开启且可持久化关闭", () =>
+            {
+                var def = Settings.CreateDefault();
+                if (!def.StartWithWindows) return false;
+                string tmp = Path.Combine(Path.GetTempPath(), "edgepad_autostart_" + Guid.NewGuid().ToString("N") + ".json");
+                try
+                {
+                    def.StartWithWindows = false;
+                    def.Save(tmp);
+                    var reloaded = Settings.Load(tmp);
+                    return !reloaded.StartWithWindows;
+                }
+                finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
+            }, "StartWithWindows 默认值或持久化关闭异常");
+
             // CN 晃动放大光标：快速大幅左右折返 4 次触发
             CheckBool(sb, "快速晃动鼠标触发放大定位", () =>
             {
@@ -1619,6 +1635,165 @@ namespace EdgePad
                 foreach (var x in xs) { sd.Feed(x, 400, t); t += 55; }
                 return sd.IsActive(t) && !sd.IsActive(t + 500);
             }, "停止晃动后未正确收回");
+
+            // ---- 圆盘菜单（RadialMenuMode）核心自检 ----
+            CheckBool(sb, "圆盘：应用级优先级 + 槽位级继承（Excel）", () =>
+            {
+                var rs = RadialSettings.CreateDefault();
+                var m = rs.ResolveFor("EXCEL.EXE", "Book1 - Excel");
+                return m.ProfileName == "Excel"
+                    && m.Sectors[0].Item.Label == "粘贴数值" && !m.Sectors[0].Inherited
+                    && m.Sectors[4].Item.Label == "撤销" && m.Sectors[4].Inherited;
+            }, "Excel 规则未正确覆盖或继承通用槽位");
+
+            CheckBool(sb, "圆盘：WPS 整合模式按标题准确区分表格/演示/文字/PDF", () =>
+            {
+                var rs = RadialSettings.CreateDefault();
+                var mXls = rs.ResolveFor("wps.exe", "销售报表.xlsx - WPS Office");
+                var mEt = rs.ResolveFor("wps.exe", "工作簿1 - WPS 表格");
+                var mPpt = rs.ResolveFor("wps.exe", "年度汇报.pptx - WPS Office");
+                var mWpp = rs.ResolveFor("wps.exe", "演示文稿1 - WPS 演示");
+                var mDoc = rs.ResolveFor("wps.exe", "项目方案.docx - WPS Office");
+                var mNet = rs.ResolveFor("wps.exe", "ASP.NET 架构文档.docx - WPS Office");
+                var mPdf = rs.ResolveFor("wps.exe", "电子发票.pdf - WPS Office");
+                return mXls.ProfileName == "Excel"
+                    && mEt.ProfileName == "Excel"
+                    && mPpt.ProfileName == "PowerPoint"
+                    && mPpt.Sectors[2].Item.Children.Count >= 2
+                    && mPpt.Sectors[2].Item.Children[1].Label == "退出放映"
+                    && mPpt.Sectors[2].Item.Children[1].Action.Value == "Esc"
+                    && mWpp.ProfileName == "PowerPoint"
+                    && mDoc.ProfileName == "Word"
+                    && mNet.ProfileName == "Word"
+                    && mPdf.ProfileName == "通用";
+            }, "WPS 整合模式未能按标题区分表格/演示/文字/PDF");
+
+            CheckBool(sb, "圆盘：底边缘中段单指静止长按呼出 + 第二指上滑选内环执行", () =>
+            {
+                RadialMenuMode.ResetAll();
+                ForegroundApp.ProcessResolver = () => "notepad";
+                ForegroundApp.TitleResolver = () => "无标题 - 记事本";
+                var executed = new List<string>();
+                Action<string, string, ActionSpec> onExec = (p, l, sp) => executed.Add(p + ":" + l);
+                RadialMenuMode.ActionExecuted += onExec;
+                try
+                {
+                    long t = 5000;
+                    var e = new Engine { S = Settings.CreateDefault(), DryRun = true, Clock = () => t };
+                    e.S.FreezeCursor = false;
+                    // 拇指落在底边缘中段 (900, 1250)
+                    FeedContacts(e, 0, 900, 1250);
+                    t += 260;
+                    e.Tick();
+                    if (!RadialMenuMode.Active) return false;
+
+                    // 第二指落板 (700, 700) 并向上滑 160 单位（r ≈ 0.089 落在内环 [0.04, 0.14) 正上扇区 = 复制）
+                    FeedContacts(e, 0, 900, 1250, 1, 700, 700);
+                    t += 20;
+                    FeedContacts(e, 0, 900, 1250, 1, 700, 540);
+                    // 食指抬起（拇指仍按住）→ 执行一次且保持打开
+                    t += 20;
+                    FeedContacts(e, 0, 900, 1250);
+                    bool stillOpen = RadialMenuMode.Active;
+                    // 拇指抬起 → 关闭
+                    t += 20;
+                    Feed(e, 0, 0, 0);
+                    return stillOpen && !RadialMenuMode.Active && executed.Count == 1 && executed[0] == "通用:复制";
+                }
+                finally
+                {
+                    RadialMenuMode.ActionExecuted -= onExec;
+                    RadialMenuMode.ResetAll();
+                    ForegroundApp.ProcessResolver = null;
+                    ForegroundApp.TitleResolver = null;
+                }
+            }, "长按呼出或内环选择执行失败");
+
+            CheckBool(sb, "圆盘：高手零等待快开 + 外推二级弧选择（窗口→最大化）", () =>
+            {
+                RadialMenuMode.ResetAll();
+                ForegroundApp.ProcessResolver = () => "notepad";
+                ForegroundApp.TitleResolver = () => "";
+                var executed = new List<string>();
+                Action<string, string, ActionSpec> onExec = (p, l, sp) => executed.Add(l);
+                RadialMenuMode.ActionExecuted += onExec;
+                try
+                {
+                    long t = 8000;
+                    var e = new Engine { S = Settings.CreateDefault(), DryRun = true, Clock = () => t };
+                    e.S.FreezeCursor = false;
+                    // 拇指刚落到底边缘中段（仅 20ms，未满 240ms）
+                    FeedContacts(e, 0, 900, 1250);
+                    t += 20;
+                    // 第二指立刻落到主区 → 零等待瞬间呼出
+                    FeedContacts(e, 0, 900, 1250, 1, 600, 600);
+                    if (!RadialMenuMode.Active) return false;
+
+                    // 先向右滑到内环扇区 2（窗口），再继续向右外推到外环 r ≈ 0.20（正右微偏下命中第 3 项：最大化）
+                    t += 16;
+                    FeedContacts(e, 0, 900, 1250, 1, 760, 600);
+                    t += 16;
+                    FeedContacts(e, 0, 900, 1250, 1, 960, 650);
+                    // 拇指先松手 → 执行当前悬停项并关闭
+                    t += 16;
+                    FeedContacts(e, 1, 960, 650);
+                    return !RadialMenuMode.Active && executed.Count == 1 && executed[0] == "最大化";
+                }
+                finally
+                {
+                    RadialMenuMode.ActionExecuted -= onExec;
+                    RadialMenuMode.ResetAll();
+                    ForegroundApp.ProcessResolver = null;
+                    ForegroundApp.TitleResolver = null;
+                }
+            }, "零等待快开或二级外环执行失败");
+
+            CheckBool(sb, "圆盘：中心死区松手安全取消", () =>
+            {
+                RadialMenuMode.ResetAll();
+                ForegroundApp.ProcessResolver = () => "notepad";
+                var executed = new List<string>();
+                Action<string, string, ActionSpec> onExec = (p, l, sp) => executed.Add(l);
+                RadialMenuMode.ActionExecuted += onExec;
+                try
+                {
+                    long t = 10000;
+                    var e = new Engine { S = Settings.CreateDefault(), DryRun = true, Clock = () => t };
+                    e.S.FreezeCursor = false;
+                    FeedContacts(e, 0, 900, 1250);
+                    t += 260;
+                    e.Tick();
+                    FeedContacts(e, 0, 900, 1250, 1, 700, 700);
+                    t += 20;
+                    FeedContacts(e, 0, 900, 1250, 1, 710, 705); // 位移极小，仍在死区内
+                    t += 20;
+                    Feed(e, 0, 0, 0);
+                    return !RadialMenuMode.Active && executed.Count == 0;
+                }
+                finally
+                {
+                    RadialMenuMode.ActionExecuted -= onExec;
+                    RadialMenuMode.ResetAll();
+                    ForegroundApp.ProcessResolver = null;
+                }
+            }, "中心死区未正确取消");
+
+            CheckBool(sb, "圆盘：底边缘快速横划不触发圆盘，仍走 B.left", () =>
+            {
+                RadialMenuMode.ResetAll();
+                long t = 12000;
+                var fired = Play(e =>
+                {
+                    Feed(e, 1, 900, 1260);
+                    t += 20;
+                    Feed(e, 1, 780, 1258);
+                    t += 20;
+                    Feed(e, 1, 600, 1258);
+                    t += 20;
+                    Feed(e, 0, 0, 0);
+                }, clock: () => t);
+                return !RadialMenuMode.Active && fired.Count == 1 && fired[0] == "B.left";
+            }, "底边缘快速横划与圆盘冲突");
 
             sb.AppendLine();
             sb.AppendLine("结果：通过 " + _pass + " 项，失败 " + _fail + " 项");
