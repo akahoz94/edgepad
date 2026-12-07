@@ -55,6 +55,7 @@ namespace EdgePad
         private bool _numpadHotkeyRegistered;
         private IntPtr _mainHwnd;
 
+        private readonly Action<List<Contact>, int, int, int> _onTouchpadFrame;
         private bool _exiting;
         private int _maxContacts, _maxContactCount, _mismatchLogged;
         private UpdateInfo _pendingUpdate;
@@ -65,6 +66,7 @@ namespace EdgePad
 
         public MainWindow()
         {
+            _onTouchpadFrame = OnTouchpadFrame;
             InitializeComponent();
 
             TxtVersion.Text = "v" + Updates.CurrentVersionText;
@@ -272,44 +274,48 @@ namespace EdgePad
             if (msg == 0x00FF)
             {
                 long t0 = Stopwatch.GetTimestamp();
-                List<Contact> cs;
-                int cc, mx, my;
-                bool hid;
-                if (_source.TryRead(l, out cs, out cc, out mx, out my, out hid))
+                bool isKeyboard;
+                int frames = _source.ReadReports(l, _onTouchpadFrame, out isKeyboard);
+                if (frames > 0)
                 {
-                    _reports++;
-                    _dirty = true;
-                    if (_ui != null && _ui.Interval.TotalMilliseconds > 40) _ui.Interval = TimeSpan.FromMilliseconds(33);
-                    _lastReportMs = Environment.TickCount64;
-
-                    // 诊断：记录触点峰值，用来判断设备到底能不能上报 5 指
-                    if (_contacts.Count > _maxContacts || cc > _maxContactCount)
-                    {
-                        if (_contacts.Count > _maxContacts) _maxContacts = _contacts.Count;
-                        if (cc > _maxContactCount) _maxContactCount = cc;
-                        LogTrace("触点峰值 触点数=" + _maxContacts + " ContactCount=" + _maxContactCount);
-                    }
-
-                    // 诊断：ContactCount 与解出的触点数不一致，说明某个指槽没解出来
-                    if (_contacts.Count >= 2 && cc != _contacts.Count && _mismatchLogged < 30)
-                    {
-                        _mismatchLogged++;
-                        LogTrace("触点不一致 解出=" + _contacts.Count + " ContactCount=" + cc);
-                    }
-                    _contacts = cs ?? new List<Contact>();
-                    _curMaxX = mx;
-                    _curMaxY = my;
-                    _engine.OnSample(_contacts, cc, mx, my);
                     OnReportTiming(t0);      // 解析 + 手势处理的整段耗时（注入已挪到后台线程）
                 }
-                else if (hid)
+                else if (isKeyboard)
                 {
-                    // 这里剩下的 HID 报文只可能来自键盘（我们只注册了触控板与键盘两种 usage）
                     _engine.NotifyKeystroke();
                 }
                 handled = true;
             }
             return IntPtr.Zero;
+        }
+
+        private void OnTouchpadFrame(List<Contact> cs, int cc, int mx, int my)
+        {
+            _reports++;
+            _dirty = true;
+            if (_ui != null && _ui.Interval.TotalMilliseconds > 40) _ui.Interval = TimeSpan.FromMilliseconds(33);
+            _lastReportMs = Environment.TickCount64;
+
+            _contacts = cs ?? new List<Contact>();
+            _curMaxX = mx;
+            _curMaxY = my;
+
+            // 诊断：记录触点峰值，用来判断设备到底能不能上报 5 指
+            if (_contacts.Count > _maxContacts || cc > _maxContactCount)
+            {
+                if (_contacts.Count > _maxContacts) _maxContacts = _contacts.Count;
+                if (cc > _maxContactCount) _maxContactCount = cc;
+                LogTrace("触点峰值 触点数=" + _maxContacts + " ContactCount=" + _maxContactCount);
+            }
+
+            // 诊断：ContactCount 与解出的触点数不一致，说明某个指槽没解出来
+            if (_contacts.Count >= 2 && cc != _contacts.Count && _mismatchLogged < 30)
+            {
+                _mismatchLogged++;
+                LogTrace("触点不一致 解出=" + _contacts.Count + " ContactCount=" + cc);
+            }
+
+            _engine.OnSample(_contacts, cc, mx, my);
         }
 
         private void OnTick(object sender, EventArgs e)

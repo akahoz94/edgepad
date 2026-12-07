@@ -37,7 +37,7 @@ namespace EdgePad
         public IWindowTarget Target = new SystemWindowTarget();
 
         private bool _dragging;
-        private bool _dragMouseDown;
+        private int _dragMouseButton;   // 0=窗口拖动 / 1=左键拖拽 / 2=中键拖拽
         private bool _fiveActive;
         private bool _fiveDragLocked;
         private long _fiveAtMs;
@@ -65,7 +65,7 @@ namespace EdgePad
         private bool _threeActive;
         private bool _threeDragging;
         private bool _threeDragLocked;
-        private bool _threeMouseDown;
+        private int _threeMouseButton;  // 0=窗口拖动 / 1=左键拖拽 / 2=中键拖拽
         private bool _threeFired;
         private bool _threePinchFired;
         private long _threeAtMs;
@@ -266,7 +266,8 @@ namespace EdgePad
             var spec = S.Get(key);
             if (spec == null || !spec.Enabled || spec.Kind == "none") return false;
             if (spec.Kind == "windowcycle" || spec.Kind == "windowmax" || spec.Kind == "windowdrag"
-                || spec.Kind == "mousedrag" || spec.Kind == "syslock" || spec.Kind == "numpad") return true;
+                || spec.Kind == "mousedrag" || spec.Kind == "middledrag" || spec.Kind == "middleclick"
+                || spec.Kind == "syslock" || spec.Kind == "numpad") return true;
             return !string.IsNullOrEmpty(spec.Value);
         }
 
@@ -697,7 +698,7 @@ namespace EdgePad
             var spec = S.Get("PAD.drag");
             if (!_dragging)
             {
-                if ((spec.Kind != "windowdrag" && spec.Kind != "mousedrag") || !spec.Enabled) { _multi = true; Trace?.Invoke("五指：拖动动作未启用，忽略"); return; }
+                if ((spec.Kind != "windowdrag" && spec.Kind != "mousedrag" && spec.Kind != "middledrag") || !spec.Enabled) { _multi = true; Trace?.Invoke("五指：拖动动作未启用，忽略"); return; }
 
                 // 稳定门槛：五指必须先落稳 DragArmMs，期间不跟手。
                 // 这样"手指陆续落下"的时间窗里没有位移，系统不会把它解读成三指滑动手势。
@@ -705,20 +706,23 @@ namespace EdgePad
 
                 Reset();   // 结束可能正在进行的边缘手势
 
-                if (spec.Kind == "mousedrag")
+                if (spec.Kind == "mousedrag" || spec.Kind == "middledrag")
                 {
                     int x, y;
                     if (!Target.TryGetCursor(out x, out y)) return;
+                    bool isMid = spec.Kind == "middledrag";
                     _dragging = true;
-                    _dragMouseDown = true;
+                    _dragMouseButton = isMid ? 2 : 1;
                     _dragHwnd = IntPtr.Zero;
                     _dragX0 = x;
                     _dragY0 = y;
                     _dragCx = cx;
                     _dragCy = cy;
-                    Target.MouseDown();
-                    Notify?.Invoke("五指左键拖拽");
-                    Trace?.Invoke("五指左键拖拽开始 起点=(" + x + "," + y + ")");
+                    if (isMid) Target.MiddleMouseDown();
+                    else Target.MouseDown();
+                    string label = isMid ? "五指中键拖拽" : "五指左键拖拽";
+                    Notify?.Invoke(label);
+                    Trace?.Invoke(label + "开始 起点=(" + x + "," + y + ")");
                     return;
                 }
 
@@ -732,7 +736,7 @@ namespace EdgePad
                 }
 
                 _dragging = true;
-                _dragMouseDown = false;
+                _dragMouseButton = 0;
                 _dragHwnd = h;
                 _dragX0 = wx;
                 _dragY0 = wy;
@@ -749,7 +753,7 @@ namespace EdgePad
 
             int mdx = (int)Math.Round((cx - _dragCx) * Target.ScreenWidth * S.DragGain);
             int mdy = (int)Math.Round((cy - _dragCy) * Target.ScreenHeight * S.DragGain);
-            if (_dragMouseDown)
+            if (_dragMouseButton != 0)
             {
                 Target.MouseMoveTo(_dragX0 + mdx, _dragY0 + mdy);
                 return;
@@ -845,7 +849,7 @@ namespace EdgePad
                         return;
                     }
                     _threeDragging = true;
-                    _threeMouseDown = false;
+                    _threeMouseButton = 0;
                     _threeHwnd = h;
                     _threeX0 = wx;
                     _threeY0 = wy;
@@ -867,23 +871,26 @@ namespace EdgePad
                 return;
             }
 
-            if (spec.Kind == "mousedrag")
+            if (spec.Kind == "mousedrag" || spec.Kind == "middledrag")
             {
                 if (!_threeDragging)
                 {
                     Reset();
                     int mx, my;
                     if (!Target.TryGetCursor(out mx, out my)) return;
+                    bool isMid = spec.Kind == "middledrag";
                     _threeDragging = true;
-                    _threeMouseDown = true;
+                    _threeMouseButton = isMid ? 2 : 1;
                     _threeHwnd = IntPtr.Zero;
                     _threeX0 = mx;
                     _threeY0 = my;
                     _threeCx = cx;
                     _threeCy = cy;
-                    Target.MouseDown();
-                    Notify?.Invoke("三指左键拖拽");
-                    Trace?.Invoke("三指左键拖拽开始 起点=(" + mx + "," + my + ")");
+                    if (isMid) Target.MiddleMouseDown();
+                    else Target.MouseDown();
+                    string label = isMid ? "三指中键拖拽" : "三指左键拖拽";
+                    Notify?.Invoke(label);
+                    Trace?.Invoke(label + "开始 起点=(" + mx + "," + my + ")");
                     return;
                 }
 
@@ -916,7 +923,12 @@ namespace EdgePad
         {
             if (!_threeDragging) return;
             _threeDragging = false;
-            if (_threeMouseDown) { _threeMouseDown = false; Target.MouseUp(); }
+            if (_threeMouseButton != 0)
+            {
+                int btn = _threeMouseButton;
+                _threeMouseButton = 0;
+                if (btn == 2) Target.MiddleMouseUp(); else Target.MouseUp();
+            }
             _threeHwnd = IntPtr.Zero;
             EndDragCursor();
             Trace?.Invoke("三指拖动取消");
@@ -926,12 +938,13 @@ namespace EdgePad
         {
             if (!_threeDragging) return;
             _threeDragging = false;
-            if (_threeMouseDown)
+            if (_threeMouseButton != 0)
             {
-                _threeMouseDown = false;
-                Target.MouseUp();
+                int btn = _threeMouseButton;
+                _threeMouseButton = 0;
+                if (btn == 2) Target.MiddleMouseUp(); else Target.MouseUp();
                 EndDragCursor();
-                Trace?.Invoke("三指左键拖拽结束");
+                Trace?.Invoke(btn == 2 ? "三指中键拖拽结束" : "三指左键拖拽结束");
                 return;
             }
 
@@ -967,7 +980,12 @@ namespace EdgePad
         {
             if (!_dragging) return;
             _dragging = false;
-            if (_dragMouseDown) { _dragMouseDown = false; Target.MouseUp(); }
+            if (_dragMouseButton != 0)
+            {
+                int btn = _dragMouseButton;
+                _dragMouseButton = 0;
+                if (btn == 2) Target.MiddleMouseUp(); else Target.MouseUp();
+            }
             _dragHwnd = IntPtr.Zero;
             EndDragCursor();
             Trace?.Invoke("五指拖动取消（判定为捏合）");
@@ -977,12 +995,13 @@ namespace EdgePad
         {
             if (!_dragging) return;
             _dragging = false;
-            if (_dragMouseDown)
+            if (_dragMouseButton != 0)
             {
-                _dragMouseDown = false;
-                Target.MouseUp();
+                int btn = _dragMouseButton;
+                _dragMouseButton = 0;
+                if (btn == 2) Target.MiddleMouseUp(); else Target.MouseUp();
                 EndDragCursor();
-                Trace?.Invoke("五指左键拖拽结束");
+                Trace?.Invoke(btn == 2 ? "五指中键拖拽结束" : "五指左键拖拽结束");
                 return;
             }
 
@@ -1147,6 +1166,14 @@ namespace EdgePad
                 return;
             }
 
+            if (spec.Kind == "middleclick")
+            {
+                bool mok = Run(spec);
+                if (!quiet) Trace?.Invoke("动作 " + key + " = " + spec.Display + " -> " + (mok ? "已提交" : "注入失败"));
+                if (!mok) Notify?.Invoke("动作未生效：" + spec.Display);
+                return;
+            }
+
             if (spec.Kind == "none" || string.IsNullOrEmpty(spec.Value))
             {
                 if (!quiet) Trace?.Invoke("动作 " + key + " 未设置");
@@ -1240,6 +1267,7 @@ namespace EdgePad
                 try { return Native.LockWorkStation(); }
                 catch { return false; }
             }
+            if (spec.Kind == "middleclick") return MiddleClick();
             if (spec.Kind == "none" || string.IsNullOrEmpty(spec.Value)) return false;
             if (spec.Kind == "keys") return KeySender.SendChord(spec.Value);
             if (spec.Kind == "scroll") return Wheel(spec.Value == "up" ? 1 : -1);
@@ -1258,6 +1286,18 @@ namespace EdgePad
                 catch { return false; }
             }
             return false;
+        }
+
+        /// <summary>模拟鼠标中键点击（按下并立即抬起，交给后台注入线程）。</summary>
+        public static bool MiddleClick()
+        {
+            var arr = new Native.INPUT[2];
+            arr[0].type = 0;                  // INPUT_MOUSE
+            arr[0].u.mi.dwFlags = 0x0020;     // MOUSEEVENTF_MIDDLEDOWN
+            arr[1].type = 0;
+            arr[1].u.mi.dwFlags = 0x0040;     // MOUSEEVENTF_MIDDLEUP
+            Injector.Post(arr);
+            return true;
         }
 
         /// <summary>滚一格（不是直接发，交给注入线程——SendInput 会阻塞 1~15ms）。</summary>

@@ -1043,6 +1043,122 @@ namespace EdgePad
                    && !TouchpadSource.IsPhantom(5, 4, 1800, 1275),      // 贴着角但没落正
                 "IsPhantom 判定不正确");
 
+            // BJ2 非连续 LinkCollection 与多 ReportID 描述符解析（ELAN 等触控板常见偏移）
+            CheckBool(sb, "HID 槽位解析支持非连续 LinkCollection 与 ReportID", () =>
+            {
+                byte[] caps = new byte[72 * 8];
+                Action<int, ushort, byte, ushort, ushort, int> put = (idx, up, rid, lc, usage, lmax) =>
+                {
+                    int o = idx * 72;
+                    BitConverter.GetBytes(up).CopyTo(caps, o);
+                    caps[o + 2] = rid;
+                    BitConverter.GetBytes(lc).CopyTo(caps, o + 6);
+                    caps[o + 12] = 0; // isRange = false
+                    BitConverter.GetBytes(lmax).CopyTo(caps, o + 44);
+                    BitConverter.GetBytes(usage).CopyTo(caps, o + 56);
+                };
+                put(0, 0x0001, 4, 2, 0x0030, 3200);
+                put(1, 0x0001, 4, 2, 0x0031, 2100);
+                put(2, 0x000D, 4, 2, 0x0051, 5);
+                put(3, 0x000D, 4, 5, 0x0051, 5);
+                put(4, 0x000D, 4, 3, 0x0051, 5);
+                put(5, 0x000D, 4, 0, 0x0054, 5);   // Contact Count
+                put(6, 0x000D, 4, 0, 0x0056, 65535); // Scan Time
+                put(7, 0x000D, 4, 5, 0x0051, 5);   // 重复项应去重
+
+                int mx, my;
+                bool hasRid, hasCc, hasScan;
+                ushort ccLc, scanLc;
+                var slots = TouchpadSource.ParseValueCaps(caps, 8, out mx, out my, out hasRid, out hasCc, out ccLc, out hasScan, out scanLc);
+                return mx == 3200 && my == 2100
+                    && hasRid && hasCc && ccLc == 0 && hasScan && scanLc == 0
+                    && slots.Length == 3
+                    && slots[0].LinkCollection == 2 && slots[0].ReportId == 4
+                    && slots[1].LinkCollection == 3
+                    && slots[2].LinkCollection == 5;
+            }, "ParseValueCaps 未正确提取非连续 LinkCollection");
+
+            // BJ3 Hybrid 2 槽模式（ELAN0710 等常见）：3 指分 2 包、5 指分 3 包应拼成完整帧
+            CheckBool(sb, "Hybrid 2 槽分帧拼包支持 3 指与 5 指", () =>
+            {
+                var asm = new ContactFrameAssembler();
+                List<Contact> f;
+                int fcc;
+
+                // 3 指：第 1 包 cc=3 含 2 指 -> 等待
+                var p1 = new List<Contact> { new Contact { Id = 0, X = 100, Y = 200 }, new Contact { Id = 1, X = 300, Y = 200 } };
+                if (asm.Push(p1, 3, 2, true, 100, 1000, out f, out fcc)) return false;
+                // 第 2 包 cc=0 含第 3 指 -> 拼齐输出 3 指
+                var p2 = new List<Contact> { new Contact { Id = 2, X = 500, Y = 200 } };
+                if (!asm.Push(p2, 0, 2, true, 100, 1001, out f, out fcc)) return false;
+                if (f.Count != 3 || fcc != 3 || !asm.SawHybrid) return false;
+
+                // 5 指：分 3 包（2 + 2 + 1）
+                if (asm.Push(new List<Contact> { new Contact { Id = 0, X = 10, Y = 10 }, new Contact { Id = 1, X = 20, Y = 10 } }, 5, 2, true, 200, 1010, out f, out fcc)) return false;
+                if (asm.Push(new List<Contact> { new Contact { Id = 2, X = 30, Y = 10 }, new Contact { Id = 3, X = 40, Y = 10 } }, 0, 2, true, 200, 1011, out f, out fcc)) return false;
+                if (!asm.Push(new List<Contact> { new Contact { Id = 4, X = 50, Y = 10 } }, 0, 2, true, 200, 1012, out f, out fcc)) return false;
+                if (f.Count != 5 || fcc != 5) return false;
+
+                // 单指（cc=1 <= 2）：零延迟立即输出
+                if (!asm.Push(new List<Contact> { new Contact { Id = 0, X = 60, Y = 60 } }, 1, 2, true, 300, 1020, out f, out fcc)) return false;
+                return f.Count == 1 && fcc == 1;
+            }, "Hybrid 2 槽拼包结果不正确");
+
+            // BJ4 Hybrid 1 槽模式 + 含抬起触点（Tip=0）+ 丢包超时恢复
+            CheckBool(sb, "Hybrid 1 槽含抬起触点与丢包超时恢复", () =>
+            {
+                var asm = new ContactFrameAssembler();
+                List<Contact> f;
+                int fcc;
+
+                // 3 指里第 3 根刚抬起（Tip=0）：第 3 包空列表，依然按槽位数收齐，不卡死
+                if (asm.Push(new List<Contact> { new Contact { Id = 0, X = 100, Y = 100 } }, 3, 1, true, 50, 2000, out f, out fcc)) return false;
+                if (asm.Push(new List<Contact> { new Contact { Id = 1, X = 200, Y = 100 } }, 0, 1, true, 50, 2001, out f, out fcc)) return false;
+                if (!asm.Push(new List<Contact>(), 0, 1, true, 50, 2002, out f, out fcc)) return false;
+                if (f.Count != 2 || fcc != 3) return false;
+
+                // 丢包后超时（>30ms）收到全抬手 cc=0 -> 丢弃残帧并正常输出空帧
+                if (asm.Push(new List<Contact> { new Contact { Id = 0, X = 100, Y = 100 } }, 3, 1, true, 60, 2010, out f, out fcc)) return false;
+                if (!asm.Push(new List<Contact>(), 0, 1, true, 61, 2060, out f, out fcc)) return false;
+                return f.Count == 0 && fcc == 0;
+            }, "Hybrid 1 槽抬起或超时恢复不正确");
+
+            // BJ5 Hybrid 分帧拼包端到端驱动 Engine 三指向内捏合
+            CheckBool(sb, "Hybrid 分帧可端到端触发三指手势", () =>
+            {
+                long th = 5000;
+                var asm = new ContactFrameAssembler();
+                var fired = Play(e =>
+                {
+                    Action<double, uint> feedHybrid3 = (radius, scan) =>
+                    {
+                        var all = new List<Contact>();
+                        for (int i = 0; i < 3; i++)
+                        {
+                            double a = i * 2 * Math.PI / 3;
+                            all.Add(new Contact { Id = i, X = 900 + Math.Cos(a) * radius, Y = 640 + Math.Sin(a) * radius });
+                        }
+                        List<Contact> frame;
+                        int fcc;
+                        if (asm.Push(new List<Contact> { all[0], all[1] }, 3, 2, true, scan, th, out frame, out fcc))
+                            e.OnSample(frame, fcc, MAX_X, MAX_Y);
+                        th += 1;
+                        if (asm.Push(new List<Contact> { all[2] }, 0, 2, true, scan, th, out frame, out fcc))
+                            e.OnSample(frame, fcc, MAX_X, MAX_Y);
+                    };
+
+                    for (int step = 0; step < 12; step++)
+                    {
+                        th += 15;
+                        feedHybrid3(260 - step * 14, (uint)(step + 1));
+                    }
+                    th += 20;
+                    e.OnSample(new List<Contact>(), 0, MAX_X, MAX_Y);
+                }, s => s.Set("PAD.pinchin3", Actions.FromPreset("win.min")), () => th);
+
+                return fired.Count == 1 && fired[0] == "PAD.pinchin3";
+            }, "Hybrid 分帧未能触发三指向内捏合");
+
             // BK 连续手势抖动：来回反向几次后自动停手，之后不论怎么滑都不再响
             {
                 long tbk = 1000;
@@ -1364,6 +1480,67 @@ namespace EdgePad
                 return drag5NoPinch.Moves >= 1 && drag5NoPinch.CycleCalls == 0 && drag5NoPinch.MaxCalls == 0;
             }, "移动=" + drag5NoPinch.Moves + " 切换=" + drag5NoPinch.CycleCalls);
 
+            // CM2 三指与五指模拟中键拖拽（CAD 平移场景）
+            var midDrag3 = new FakeTarget();
+            CheckBool(sb, "三指模拟中键拖拽", () =>
+            {
+                long tm3 = 1000;
+                Play(e =>
+                {
+                    e.Target = midDrag3;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("middledrag"));
+                    FeedSpread3(e, 900, 600, 140); tm3 += 80;
+                    FeedSpread3(e, 900, 600, 140); tm3 += 10;
+                    FeedSpread3(e, 1080, 720, 140); tm3 += 10;
+                    Feed(e, 0, 0, 0);
+                }, null, () => tm3, false);
+                return midDrag3.MiddleMouseDowns == 1 && midDrag3.MiddleMouseUps == 1
+                    && midDrag3.MouseDowns == 0 && midDrag3.MouseMoves >= 1;
+            }, "中键按下=" + midDrag3.MiddleMouseDowns + " 抬起=" + midDrag3.MiddleMouseUps + " 移动=" + midDrag3.MouseMoves);
+
+            var midDrag5 = new FakeTarget();
+            CheckBool(sb, "五指模拟中键拖拽", () =>
+            {
+                long tm5 = 1000;
+                Play(e =>
+                {
+                    e.Target = midDrag5;
+                    e.S.Set("PAD.drag", Actions.FromPreset("middledrag"));
+                    FeedSpread(e, 900, 600, 150); tm5 += 160;
+                    FeedSpread(e, 900, 600, 150); tm5 += 10;
+                    FeedSpread(e, 1080, 720, 150); tm5 += 10;
+                    Feed(e, 0, 0, 0);
+                }, null, () => tm5, false);
+                return midDrag5.MiddleMouseDowns == 1 && midDrag5.MiddleMouseUps == 1
+                    && midDrag5.MouseDowns == 0 && midDrag5.MouseMoves >= 1;
+            }, "中键按下=" + midDrag5.MiddleMouseDowns + " 抬起=" + midDrag5.MiddleMouseUps + " 移动=" + midDrag5.MouseMoves);
+
+            // CM3 模拟鼠标中键点击可自由映射且在手势方案导入导出中保留
+            CheckBool(sb, "模拟鼠标中键点击映射与方案保留", () =>
+            {
+                long tmc = 1000;
+                var fired = Play(e =>
+                {
+                    Hold(e, 50, 600, 2, ref tmc, 10);
+                    Lift(e, ref tmc, 20);
+                    tmc += 100;
+                    Hold(e, 50, 600, 2, ref tmc, 10);
+                    Lift(e, ref tmc, 20);
+                }, s => s.Set("L.tap2", Actions.FromPreset("middleclick")), () => tmc);
+
+                var s1 = Settings.CreateDefault();
+                s1.Set("L.tap2", Actions.FromPreset("middleclick"));
+                s1.Set("PAD.drag3", Actions.FromPreset("middledrag"));
+                string json = GestureProfile.FromSettings(s1).ToJson();
+                var parsed = GestureProfile.Parse(json);
+                if (parsed == null) return false;
+                var s2 = Settings.CreateDefault();
+                parsed.ApplyTo(s2);
+                return fired.Count == 1 && fired[0] == "L.tap2"
+                    && s2.Get("L.tap2").Kind == "middleclick"
+                    && s2.Get("PAD.drag3").Kind == "middledrag";
+            }, "middleclick 触发或方案序列化异常");
+
             // CN 晃动放大光标：快速大幅左右折返 4 次触发
             CheckBool(sb, "快速晃动鼠标触发放大定位", () =>
             {
@@ -1489,6 +1666,7 @@ namespace EdgePad
             public int SetCursorCalls;
             public int LastCursorX = -1, LastCursorY = -1;
             public int MouseDowns, MouseUps, MouseMoves;
+            public int MiddleMouseDowns, MiddleMouseUps;
             public int LastMouseX = -1, LastMouseY = -1;
 
             public bool TryCurrent(out IntPtr hwnd) { hwnd = Current; return true; }
@@ -1510,6 +1688,8 @@ namespace EdgePad
             public void MouseDown() { MouseDowns++; }
             public void MouseMoveTo(int x, int y) { MouseMoves++; LastMouseX = x; LastMouseY = y; }
             public void MouseUp() { MouseUps++; }
+            public void MiddleMouseDown() { MiddleMouseDowns++; }
+            public void MiddleMouseUp() { MiddleMouseUps++; }
 
             public SnapZone EvaluateSnap(IntPtr hwnd) { return PendingZone; }
 

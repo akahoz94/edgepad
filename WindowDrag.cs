@@ -24,6 +24,8 @@ namespace EdgePad
         void MouseDown();
         void MouseMoveTo(int x, int y);
         void MouseUp();
+        void MiddleMouseDown();
+        void MiddleMouseUp();
     }
 
     public sealed class SystemWindowTarget : IWindowTarget
@@ -230,6 +232,22 @@ namespace EdgePad
             var arr = new Native.INPUT[1];
             arr[0].type = 0;                  // INPUT_MOUSE
             arr[0].u.mi.dwFlags = 0x0004;     // MOUSEEVENTF_LEFTUP
+            Injector.Post(arr);
+        }
+
+        public void MiddleMouseDown()
+        {
+            var arr = new Native.INPUT[1];
+            arr[0].type = 0;                  // INPUT_MOUSE
+            arr[0].u.mi.dwFlags = 0x0020;     // MOUSEEVENTF_MIDDLEDOWN
+            Injector.Post(arr);
+        }
+
+        public void MiddleMouseUp()
+        {
+            var arr = new Native.INPUT[1];
+            arr[0].type = 0;                  // INPUT_MOUSE
+            arr[0].u.mi.dwFlags = 0x0040;     // MOUSEEVENTF_MIDDLEUP
             Injector.Post(arr);
         }
 

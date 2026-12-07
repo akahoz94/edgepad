@@ -36,6 +36,7 @@ namespace EdgePad
             { "tab.prev", "sygqbq" }, { "tab.next", "xygqbq" },
             { "nav.back", "ht" }, { "nav.fwd", "qj" },
             { "windowdrag", "tdck" }, { "mousedrag", "mnzjtz" },
+            { "middledrag", "mnzjtz sbzj" }, { "middleclick", "mnsbzjdj sbzj" },
             { "wincycle", "zdhzh" }, { "winmaxwin", "zdh" },
             { "scroll.up", "xsgd" }, { "scroll.down", "xsgd" },
             { "sys.lock", "sp" }, { "sys.closewin", "gbdqck" },
@@ -337,7 +338,7 @@ namespace EdgePad
             root.Children.Add(row);
 
             _hint.Text = _bindingKey == "PAD.drag3"
-                ? "推荐选择「拖动窗口」或「模拟左键拖拽」；也可选择任意快捷键或命令。"
+                ? "推荐选择「拖动窗口」「模拟左键拖拽」或「模拟中键拖拽」；也可选择任意快捷键或命令。"
                 : _isThreeFinger
                     ? "推荐选择「最大化⇄最小化」「最大化（当前窗口）」「显示桌面」或任意快捷键。"
                     : "选择预设动作，或选“自定义快捷键”后点“录制按键”；选“运行命令”时填写 cmd 命令。";

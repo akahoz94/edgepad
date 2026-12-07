@@ -305,6 +305,8 @@ namespace EdgePad
                 case "scroll":
                 case "windowdrag":
                 case "mousedrag":
+                case "middledrag":
+                case "middleclick":
                 case "windowcycle":
                 case "windowmax":
                 case "syslock":

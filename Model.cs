@@ -110,6 +110,8 @@ namespace EdgePad
             new Preset { Id = "nav.fwd",    Name = "前进",            Value = "Alt+Right" },
             new Preset { Id = "windowdrag", Name = "拖动窗口",        Kind = "windowdrag", Value = "" },
             new Preset { Id = "mousedrag",  Name = "模拟左键拖拽",     Kind = "mousedrag", Value = "" },
+            new Preset { Id = "middledrag", Name = "模拟中键拖拽",     Kind = "middledrag", Value = "" },
+            new Preset { Id = "middleclick", Name = "模拟鼠标中键点击", Kind = "middleclick", Value = "" },
             new Preset { Id = "wincycle",   Name = "最大化⇄最小化",    Kind = "windowcycle", Value = "" },
             new Preset { Id = "winmaxwin",  Name = "最大化（当前窗口）", Kind = "windowmax", Value = "" },
             new Preset { Id = "scroll.up",   Name = "向上滚动",        Kind = "scroll", Value = "up" },
