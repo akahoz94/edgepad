@@ -50,10 +50,13 @@ namespace EdgePad
 
         // 候选锚点状态（拇指落在底边缘中段，尚未呼出）
         private static bool _pendingAnchor;
+        private static bool _sessionActive;         // 当前是否处于连续触控周期（全抬手 n==0 才重置）
+        private static bool _gestureDisqualified;   // 本次按压周期已判定为非圆盘手势（滑动/非底边起手/双击保护），抬手前绝不再重新计时
         private static int _anchorId = -1;
         private static double _anchorX0, _anchorY0;
         private static long _anchorDownMs;
         private static long _lastAnchorSampleMs;
+        private static long _lastBottomTapLiftMs;   // 上一次底边缘短按抬手时间（用于双击 B.tap2 保护）
 
         // 激活态状态
         private static ResolvedRadialMenu _activeMenu;
@@ -73,7 +76,10 @@ namespace EdgePad
 
         private const double BottomMidXMin = 0.15;
         private const double BottomMidXMax = 0.85;
-        private const double HoldMaxDrift = 0.025;
+        private const double HoldMaxDriftX = 0.015;  // 横向严格阈值（约 2mm）：一有左右滑动意图立刻放弃圆盘并拉黑本次周期
+        private const double HoldMaxDriftY = 0.025;  // 纵向微抖动容差
+        private const int BottomTapMaxMs = 280;
+        private const int DoubleTapGuardMs = 300;
         private const int PointerFreezeWindowMs = 200;
         private const int LiftClickSuppressMs = 150;
         private const int LiftGapMs = 120;
@@ -83,7 +89,10 @@ namespace EdgePad
         {
             bool wasActive = _active;
             _pendingAnchor = false;
+            _sessionActive = false;
+            _gestureDisqualified = false;
             _anchorId = -1;
+            _lastBottomTapLiftMs = 0;
             _active = false;
             _activeMenu = null;
             _selectorActive = false;
@@ -256,8 +265,19 @@ namespace EdgePad
             // ---- B. 未激活状态：检测底边缘中段单指长按 / 第二指零等待快开 ----
             if (n == 0)
             {
+                // 若刚才是一次底边缘短轻点（可能紧接着第二击触发 B.tap2），记录抬手时间用于双击保护
+                if (_pendingAnchor && (now - _anchorDownMs <= BottomTapMaxMs))
+                    _lastBottomTapLiftMs = now;
                 _pendingAnchor = false;
+                _sessionActive = false;
+                _gestureDisqualified = false;
                 _anchorId = -1;
+                return false;
+            }
+
+            // 本次按压周期已拉黑（例如已发生横向滑动、从主区滑入底边、或双击保护中），全抬手前绝不再触发
+            if (_gestureDisqualified)
+            {
                 return false;
             }
 
@@ -270,9 +290,12 @@ namespace EdgePad
                 double nx = Math.Max(0, Math.Min(1, c.X * invX));
                 double ny = Math.Max(0, Math.Min(1, c.Y * invY));
 
-                if (!_pendingAnchor)
+                if (!_sessionActive)
                 {
-                    if (IsInBottomMidZone(nx, ny, bandB))
+                    _sessionActive = true;
+                    // 仅当全抬手后的首发落点位于底边缘中段，且不处于底边缘双击保护窗口内，才进入候选
+                    if (IsInBottomMidZone(nx, ny, bandB)
+                        && (_lastBottomTapLiftMs == 0 || now - _lastBottomTapLiftMs >= DoubleTapGuardMs))
                     {
                         _pendingAnchor = true;
                         _anchorId = c.Id;
@@ -281,27 +304,34 @@ namespace EdgePad
                         _anchorDownMs = now;
                         _lastAnchorSampleMs = now;
                     }
+                    else
+                    {
+                        _gestureDisqualified = true;
+                    }
                     return false;
                 }
 
-                if (c.Id != _anchorId)
+                if (!_pendingAnchor || c.Id != _anchorId)
                 {
                     _pendingAnchor = false;
+                    _gestureDisqualified = true;
                     _anchorId = -1;
                     return false;
                 }
 
                 _lastAnchorSampleMs = now;
-                double drift = Math.Max(Math.Abs(nx - _anchorX0), Math.Abs(ny - _anchorY0));
-                if (drift >= HoldMaxDrift)
+                double dx = Math.Abs(nx - _anchorX0);
+                double dy = Math.Abs(ny - _anchorY0);
+                if (dx >= HoldMaxDriftX || dy >= HoldMaxDriftY)
                 {
-                    // 发生滑动：立刻让位给底边缘滑动手势（B.left / B.right）
+                    // 检测到滑动（尤其是横向左右滑）：立刻拉黑本次按压周期，彻底让位给底边缘滑动手势（B.left / B.right），半路绝不复燃
                     _pendingAnchor = false;
+                    _gestureDisqualified = true;
                     _anchorId = -1;
                     return false;
                 }
 
-                if (now - _anchorDownMs >= ClampHoldMs(radial.HoldMs))
+                if (!radial.TwoFingerOnly && now - _anchorDownMs >= ClampHoldMs(radial.HoldMs))
                 {
                     OpenMenu(now, radial, dryRun);
                     return true;
@@ -317,12 +347,13 @@ namespace EdgePad
                 {
                     double anx = Math.Max(0, Math.Min(1, anchor.X * invX));
                     double any = Math.Max(0, Math.Min(1, anchor.Y * invY));
-                    double drift = Math.Max(Math.Abs(anx - _anchorX0), Math.Abs(any - _anchorY0));
+                    double adx = Math.Abs(anx - _anchorX0);
+                    double ady = Math.Abs(any - _anchorY0);
 
                     Contact other = contacts[0].Id == _anchorId ? contacts[1] : contacts[0];
                     double ony = Math.Max(0, Math.Min(1, other.Y * invY));
 
-                    if (drift < HoldMaxDrift && ony < 1.0 - bandB * 0.5)
+                    if (adx < HoldMaxDriftX && ady < HoldMaxDriftY && ony < 1.0 - bandB * 0.5)
                     {
                         OpenMenu(now, radial, dryRun);
                         // 立刻将第二根手指登记为选择指
@@ -341,8 +372,9 @@ namespace EdgePad
                 }
             }
 
-            // 其余多指场景：取消候选，放行原有双指/三指/五指手势
+            // 其余多指场景：拉黑本次周期并放行原有双指/三指/五指手势
             _pendingAnchor = false;
+            _gestureDisqualified = true;
             _anchorId = -1;
             return false;
         }
@@ -363,11 +395,10 @@ namespace EdgePad
                 return false;
             }
 
-            if (_pendingAnchor && !_active)
+            if (_pendingAnchor && !_active && !_gestureDisqualified && !radial.TwoFingerOnly)
             {
-                // 若已经超过 120ms 没收到任何报文且其实手指早已抬起？
                 // 注意：Windows PTP 在单指静止时可能会停止发包直到抬手或移动，但抬手本身一定会发一帧 ContactCount=0 报文！
-                // 所以只要没收到 n=0 报文，手指就是按着的；到 HoldMs 即可呼出。
+                // 所以只要没收到 n=0 报文且未被拉黑，手指就是静止按着的；到 HoldMs 即可呼出。
                 if (now - _anchorDownMs >= ClampHoldMs(radial.HoldMs))
                 {
                     OpenMenu(now, radial, dryRun);
@@ -391,8 +422,8 @@ namespace EdgePad
 
         private static int ClampHoldMs(int ms)
         {
-            if (ms < 120) return 120;
-            if (ms > 600) return 600;
+            if (ms < 150) return 150;
+            if (ms > 800) return 800;
             return ms;
         }
 

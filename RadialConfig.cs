@@ -114,7 +114,8 @@ namespace EdgePad
     public sealed class RadialSettings
     {
         public bool Enabled { get; set; } = true;
-        public int HoldMs { get; set; } = 240;                 // 底边缘单指静止长按呼出时间（ms）
+        public int HoldMs { get; set; } = 400;                 // 底边缘单指静止长按呼出时间（ms）
+        public bool TwoFingerOnly { get; set; }                // 仅在第二指落板时呼出（禁用单指定时长按，彻底零冲突）
         public bool PopupAtCursor { get; set; } = true;        // true=跟随鼠标光标中心弹出，false=屏幕居中
         public bool AutoCloseOnRelease { get; set; }           // false=食指松手执行后保持打开（可连发），true=执行一次即收起
         public bool DisableInVideoMode { get; set; }           // 视频模式下是否禁用圆盘
@@ -136,8 +137,8 @@ namespace EdgePad
 
         public void EnsureValid()
         {
-            if (HoldMs < 120) HoldMs = 120;
-            if (HoldMs > 600) HoldMs = 600;
+            if (HoldMs < 150) HoldMs = 150;
+            if (HoldMs > 800) HoldMs = 800;
             if (double.IsNaN(InnerRadius) || InnerRadius < 0.015) InnerRadius = 0.04;
             if (InnerRadius > 0.10) InnerRadius = 0.10;
             if (double.IsNaN(OuterRadius) || OuterRadius < InnerRadius + 0.05) OuterRadius = 0.14;
@@ -159,6 +160,7 @@ namespace EdgePad
             {
                 Enabled = Enabled,
                 HoldMs = HoldMs,
+                TwoFingerOnly = TwoFingerOnly,
                 PopupAtCursor = PopupAtCursor,
                 AutoCloseOnRelease = AutoCloseOnRelease,
                 DisableInVideoMode = DisableInVideoMode,
@@ -263,7 +265,8 @@ namespace EdgePad
             return new RadialSettings
             {
                 Enabled = true,
-                HoldMs = 240,
+                HoldMs = 400,
+                TwoFingerOnly = false,
                 PopupAtCursor = true,
                 AutoCloseOnRelease = false,
                 DisableInVideoMode = false,

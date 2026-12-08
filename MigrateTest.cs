@@ -26,7 +26,8 @@ namespace EdgePad
             var sa = Settings.Load(a);
             Check(sb, "老 L.tap 改名成 L.tap2 且内容不变", sa.Get("L.tap2").Value == "VolumeMute", ref pass, ref fail);
             Check(sb, "老键 L.tap 已被移除", !sa.Bindings.ContainsKey("L.tap"), ref pass, ref fail);
-            Check(sb, "Schema → 6", sa.Schema == 6, ref pass, ref fail);
+            Check(sb, "Schema → 7", sa.Schema == 7, ref pass, ref fail);
+            Check(sb, "圆盘默认长按时间迁移至 400ms", sa.Radial != null && sa.Radial.HoldMs == 400, ref pass, ref fail);
 
             // A2 老配置的 R.tap=静音 → 先按 v1 清空，再改名
             string a2 = System.IO.Path.Combine(dir, "a2.json");

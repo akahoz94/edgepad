@@ -1681,9 +1681,12 @@ namespace EdgePad
                     long t = 5000;
                     var e = new Engine { S = Settings.CreateDefault(), DryRun = true, Clock = () => t };
                     e.S.FreezeCursor = false;
-                    // 拇指落在底边缘中段 (900, 1250)
+                    // 拇指落在底边缘中段 (900, 1250)，静止等待默认 400ms 呼出
                     FeedContacts(e, 0, 900, 1250);
                     t += 260;
+                    e.Tick();
+                    if (RadialMenuMode.Active) return false; // 260ms 未满 400ms 不应提前呼出
+                    t += 160;
                     e.Tick();
                     if (!RadialMenuMode.Active) return false;
 
@@ -1761,7 +1764,7 @@ namespace EdgePad
                     var e = new Engine { S = Settings.CreateDefault(), DryRun = true, Clock = () => t };
                     e.S.FreezeCursor = false;
                     FeedContacts(e, 0, 900, 1250);
-                    t += 260;
+                    t += 420;
                     e.Tick();
                     FeedContacts(e, 0, 900, 1250, 1, 700, 700);
                     t += 20;
@@ -1794,6 +1797,59 @@ namespace EdgePad
                 }, clock: () => t);
                 return !RadialMenuMode.Active && fired.Count == 1 && fired[0] == "B.left";
             }, "底边缘快速横划与圆盘冲突");
+
+            CheckBool(sb, "圆盘：底边缘滑动到一半停顿 600ms 绝不复燃呼出", () =>
+            {
+                RadialMenuMode.ResetAll();
+                long t = 14000;
+                var e = new Engine { S = Settings.CreateDefault(), DryRun = true, Clock = () => t };
+                e.S.FreezeCursor = false;
+                FeedContacts(e, 0, 900, 1250);
+                t += 30;
+                FeedContacts(e, 0, 840, 1250); // 横向移动 dx = 0.033 >= 0.015 → 拉黑本次周期
+                t += 30;
+                FeedContacts(e, 0, 838, 1250); // 后续减速停顿
+                t += 600;
+                e.Tick();
+                bool openedMidSwipe = RadialMenuMode.Active;
+                Feed(e, 0, 0, 0);
+                return !openedMidSwipe;
+            }, "底边缘滑动中途停顿后错误复燃呼出圆盘");
+
+            CheckBool(sb, "圆盘：从主区滑入底边缘静止 600ms 不呼出", () =>
+            {
+                RadialMenuMode.ResetAll();
+                long t = 16000;
+                var e = new Engine { S = Settings.CreateDefault(), DryRun = true, Clock = () => t };
+                e.S.FreezeCursor = false;
+                FeedContacts(e, 0, 900, 600);  // 主区起手
+                t += 30;
+                FeedContacts(e, 0, 900, 1250); // 滑入底边缘
+                t += 600;
+                e.Tick();
+                bool opened = RadialMenuMode.Active;
+                Feed(e, 0, 0, 0);
+                return !opened;
+            }, "非底边缘首发触点滑入底边后误呼出圆盘");
+
+            CheckBool(sb, "圆盘：仅双指落板模式（单指停 1 秒不弹，第二指落板秒开）", () =>
+            {
+                RadialMenuMode.ResetAll();
+                long t = 18000;
+                var e = new Engine { S = Settings.CreateDefault(), DryRun = true, Clock = () => t };
+                e.S.FreezeCursor = false;
+                e.S.Radial.TwoFingerOnly = true;
+                FeedContacts(e, 0, 900, 1250);
+                t += 1000;
+                e.Tick();
+                bool openedSingle = RadialMenuMode.Active;
+                t += 20;
+                FeedContacts(e, 0, 900, 1250, 1, 600, 600); // 第二指落板
+                bool openedTwo = RadialMenuMode.Active;
+                Feed(e, 0, 0, 0);
+                RadialMenuMode.ResetAll();
+                return !openedSingle && openedTwo;
+            }, "仅双指落板模式行为不符合预期");
 
             sb.AppendLine();
             sb.AppendLine("结果：通过 " + _pass + " 项，失败 " + _fail + " 项");

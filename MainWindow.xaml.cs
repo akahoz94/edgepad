@@ -2074,11 +2074,13 @@ namespace EdgePad
 
             var holdSlider = new Slider
             {
-                Minimum = 140,
-                Maximum = 500,
+                Minimum = 160,
+                Maximum = 700,
                 TickFrequency = 20,
                 IsSnapToTickEnabled = true,
-                Value = Math.Max(140, Math.Min(500, radial.HoldMs)),
+                Value = Math.Max(160, Math.Min(700, radial.HoldMs)),
+                IsEnabled = !radial.TwoFingerOnly,
+                Opacity = radial.TwoFingerOnly ? 0.45 : 1.0,
                 Margin = new Thickness(0, 0, 0, 10)
             };
             holdSlider.ValueChanged += (s, e) =>
@@ -2105,6 +2107,12 @@ namespace EdgePad
                 cfgStack.Children.Add(chk);
             };
 
+            addChk("仅双指落板时呼出（禁用单指长按，彻底避免底边缘滑动/双击冲突）", radial.TwoFingerOnly, v =>
+            {
+                radial.TwoFingerOnly = v;
+                holdSlider.IsEnabled = !v;
+                holdSlider.Opacity = v ? 0.45 : 1.0;
+            });
             addChk("以鼠标光标为中心弹出（取消勾选则屏幕居中弹出）", radial.PopupAtCursor, v => radial.PopupAtCursor = v);
             addChk("食指松手执行后自动收起（取消勾选时拇指不抬可连发）", radial.AutoCloseOnRelease, v => radial.AutoCloseOnRelease = v);
             addChk("视频模式下临时禁用圆盘菜单", radial.DisableInVideoMode, v => radial.DisableInVideoMode = v);

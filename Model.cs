@@ -218,7 +218,7 @@ namespace EdgePad
         public static Settings CreateDefault()
         {
             var s = new Settings();
-            s.Schema = 6;
+            s.Schema = 7;
             s.ProfileSavedAt = DateTime.UtcNow;
             s.Bindings["L.up"] = Actions.FromPreset("vol.up");
             s.Bindings["L.down"] = Actions.FromPreset("vol.down");
@@ -369,6 +369,13 @@ namespace EdgePad
             }
             if (s.Radial == null) s.Radial = RadialSettings.CreateDefault();
             else s.Radial.EnsureValid();
+
+            // 迁移 6：圆盘底边缘默认长按时间从 240ms 提升至 400ms，减少与底边缘左右滑动冲突（v7）
+            if (s.Schema < 7)
+            {
+                if (s.Radial.HoldMs == 240) s.Radial.HoldMs = 400;
+                s.Schema = 7;
+            }
 
             if (s.ProfileSavedAt == default(DateTime))
             {
