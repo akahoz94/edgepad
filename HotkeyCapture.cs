@@ -124,6 +124,9 @@ namespace EdgePad
         {
             _active = false;
             _ctrl = _shift = _alt = _win = false;
+            // 停止录制 = 连钩子一起卸载。以前只置 _active=false，WH_KEYBOARD_LL 会一直挂到进程退出，
+            // 之后全系统每次按键都要走一遍托管回调。下次 Start() 会重新装（EnsureThread 毫秒级）。
+            Uninstall();
         }
 
         private static bool Down(int vk)

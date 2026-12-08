@@ -248,6 +248,13 @@ namespace EdgePad
             var ys = new double[_ys.Count];
             for (int i = 0; i < xs.Length; i++) { xs[i] = _xs[i] / _maxX; ys[i] = _ys[i] / _maxY; }
 
+            // 归一化长度低于匹配器最小长度（MinLength）的轨迹永远匹配不到——存了也是死模板，直接拦
+            if (StrokeMatcher.PathLength(xs, ys, 1, 1) < StrokeMatcher.MinLength)
+            {
+                _status.Text = "这笔画得太短，识别不到。请画大一点、轨迹长一些。";
+                return false;
+            }
+
             var t = new StrokeTemplate
             {
                 Id = _editId ?? ("user." + DateTime.Now.Ticks.ToString("x")),

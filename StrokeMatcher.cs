@@ -4,14 +4,20 @@ using System.Collections.Generic;
 namespace EdgePad
 {
     /// <summary>一条可匹配的手势模板。点用归一化坐标（0~1），换量程不用重录。</summary>
+    /// <remarks>
+    /// 全部用 <c>{ get; set; }</c> 属性而不是 public 字段：Settings.Save 走默认 System.Text.Json，
+    /// 默认只序列化属性——用字段的话存出来是 <c>[{}]</c>，重启后模板全丢。
+    /// Turns / Pts 是运行时预处理缓存（internal 字段），不参与序列化。
+    /// </remarks>
     public sealed class StrokeTemplate
     {
-        public string Id;
-        public string Name;
-        public bool Closed;
-        public bool Enabled = true;
-        public double[] Xs, Ys;
-        public ActionSpec Action;
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public bool Closed { get; set; }
+        public bool Enabled { get; set; } = true;
+        public double[] Xs { get; set; }
+        public double[] Ys { get; set; }
+        public ActionSpec Action { get; set; }
 
         [NonSerialized]
         internal double[] Turns;     // 预处理后的转角序列，运行时不算
@@ -53,6 +59,23 @@ namespace EdgePad
         public const double DefaultMinGap = 8;
 
         private const int ClosedShiftStep = 1; // 闭合轨迹把所有起点都试一遍（只在抬手时算一次）
+
+        /// <summary>归一化后的轨迹总弧长（与 Normalize 的长度口径一致，maxX/maxY 传 1 即已归一化坐标）。
+        /// 录制器用来在保存前拦掉永远匹配不到的短轨迹。</summary>
+        public static double PathLength(IList<double> xs, IList<double> ys, double maxX, double maxY)
+        {
+            int n = xs == null ? 0 : xs.Count;
+            if (n < 2 || ys == null || ys.Count != n) return 0;
+            double mx = Math.Max(1e-6, maxX), my = Math.Max(1e-6, maxY);
+            double len = 0;
+            for (int i = 1; i < n; i++)
+            {
+                double dx = xs[i] / mx - xs[i - 1] / mx;
+                double dy = ys[i] / my - ys[i - 1] / my;
+                len += Math.Sqrt(D2(dx, dy));
+            }
+            return len;
+        }
 
         /// <summary>等弧长重采样 + 归一化到包围盒；首尾连线若够长就旋到 +x。</summary>
         public static double[] Normalize(IList<double> xs, IList<double> ys, int maxX, int maxY)

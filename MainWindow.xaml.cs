@@ -138,6 +138,7 @@ namespace EdgePad
             ChkHud.Unchecked += OnHudChanged;
             ChkSound.Checked += OnSoundChanged;
             ChkSound.Unchecked += OnSoundChanged;
+            SldVolume.ValueChanged += OnVolumeChanged;
             ChkClick.Checked += OnClickSoundChanged;
             ChkClick.Unchecked += OnClickSoundChanged;
             ChkSoundTest.Click += (s, e) =>
@@ -1155,10 +1156,12 @@ namespace EdgePad
             ChkHud.IsChecked = _engine.S.HudVisible;
             ChkSound.IsChecked = _engine.S.SoundFeedback;
             ChkClick.IsChecked = _engine.S.ClickSound;
-            SoundFx.Enabled = _engine.S.SoundFeedback;
+            SoundFx.Enabled = true;                 // 音频后端常开，开关在 Engine.Fire / ClickSound 各自判断
             SoundFx.Volume = _engine.S.SoundVolume;
             SoundFx.Prewarm();
             ClickSound.Enabled = _engine.S.ClickSound;
+            SldVolume.Value = Math.Max(0, Math.Min(100, _engine.S.SoundVolume));
+            TxtVolume.Text = _engine.S.SoundVolume.ToString();
             ChkTray.IsChecked = _engine.S.MinimizeToTray;
             ChkStartup.IsChecked = Autostart.IsEnabled();
             _engine.S.StartWithWindows = ChkStartup.IsChecked == true;
@@ -1251,10 +1254,18 @@ namespace EdgePad
         {
             if (_applying) return;
             _engine.S.SoundFeedback = ChkSound.IsChecked == true;
-            SoundFx.Enabled = _engine.S.SoundFeedback;
             SoundFx.Volume = _engine.S.SoundVolume;
-            if (SoundFx.Enabled) { SoundFx.Prewarm(); SoundFx.ClickLeft(); }   // 打开时用单击音确认
+            if (_engine.S.SoundFeedback) { SoundFx.Prewarm(); SoundFx.Tick(); }   // 打开时用执行音确认
             UpdateTrayState();
+            _engine.S.Save();
+        }
+
+        private void OnVolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_applying) return;
+            _engine.S.SoundVolume = (int)Math.Round(SldVolume.Value);
+            TxtVolume.Text = _engine.S.SoundVolume.ToString();
+            SoundFx.Volume = _engine.S.SoundVolume;
             _engine.S.Save();
         }
 
@@ -1309,7 +1320,7 @@ namespace EdgePad
             _engine.Reset();
             _engine.S = def;
             ApplySettings();
-            GestureHud.Refresh(_engine.S);
+            GestureHud.Apply(_engine.S);    // Apply 会按 HudVisible 决定显示/隐藏；Refresh 只刷新内容
             SetTab(_tab);
             _engine.S.Save();
 
@@ -1675,6 +1686,7 @@ namespace EdgePad
             spec.Enabled = on;
             contentRow.Opacity = on ? 1.0 : 0.42;
             _engine.S.Save();
+            GestureHud.Refresh(_engine.S);      // HUD 显示的是动作名/启停状态，绑定变了要同步
             LogTrace("绑定 " + key + (on ? " 启用" : " 停用"));
         }
 

@@ -29,12 +29,13 @@ namespace EdgePad
             Check(sb, "Schema → 7", sa.Schema == 7, ref pass, ref fail);
             Check(sb, "圆盘默认长按时间迁移至 400ms", sa.Radial != null && sa.Radial.HoldMs == 400, ref pass, ref fail);
 
-            // A2 老配置的 R.tap=静音 → 先按 v1 清空，再改名；v7 把空出来的槽位补成中键
+            // A2 老配置的 R.tap=静音 → 先按 v1 清空，再改名。v7 起「右边缘双击=中键」只对
+            // 新装用户生效（CreateDefault），老配置一律不动——作者文档写过留空是刻意的防误触设计
             string a2 = System.IO.Path.Combine(dir, "a2.json");
             File.WriteAllText(a2, Old("R.tap", "keys", "VolumeMute", 0));
             var sa2 = Settings.Load(a2);
-            Check(sb, "老 R.tap 的静音被清空（v7 补成中键）",
-                sa2.Get("R.tap2").Kind == "mouse" && sa2.Get("R.tap2").Value == "middle", ref pass, ref fail);
+            Check(sb, "老 R.tap 的静音被清空，老配置保持留空（不悄悄塞中键）",
+                sa2.Get("R.tap2").Kind == "none", ref pass, ref fail);
 
             // B 用户自己把边缘双击设成别的 → 搬过去但不改内容
             string b = System.IO.Path.Combine(dir, "b.json");
@@ -98,8 +99,8 @@ namespace EdgePad
             Check(sb, "默认 左下角双击=下一首 / 三击=上一首",
                 se.Get("BL.tap2").Value == "MediaNext" && se.Get("BL.tap3").Value == "MediaPrev", ref pass, ref fail);
             Check(sb, "默认 右下角三击=未设置", se.Get("BR.tap3").Kind == "none", ref pass, ref fail);
-            Check(sb, "默认 右边缘双击=鼠标中键",
-                se.Get("R.tap2").Kind == "mouse" && se.Get("R.tap2").Value == "middle", ref pass, ref fail);
+            Check(sb, "老配置（缺键补默认）右边缘双击保持留空——中键默认只对新装用户生效",
+                se.Get("R.tap2").Kind == "none", ref pass, ref fail);
             Check(sb, "默认 双指画 X 停用 / 三指手势与轨迹留空 / 五指启用",
                 !se.Get("PAD.x").Enabled && se.Get("PAD.l3").Kind == "none"
                 && se.Get("PAD.drag3").Kind == "none" && se.Get("PAD.pinchin3").Kind == "none"

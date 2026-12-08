@@ -1407,6 +1407,14 @@ namespace EdgePad
                    && Settings.CreateDefault().Get("PAD.pinchout3").Kind == "none",
                 "三指固定手势默认或 IsThreeFinger 判定不正确");
 
+            // CI2 自录三指模板的绑定键也要走三指冲突提醒流程
+            CheckBool(sb, "自录三指模板键（stroke3.*）纳入三指冲突判断",
+                () => BindingDefs.IsThreeFinger("stroke3.user.abc")
+                   && BindingDefs.IsThreeFinger("stroke3.user.t123")
+                   && !BindingDefs.IsThreeFinger("stroke.user.abc")
+                   && !BindingDefs.IsThreeFinger("stroke3"),
+                "stroke3.* 未纳入 IsThreeFinger，三指自录绑定不会显示冲突提醒");
+
             // CJ 三指拖动折返且中途手指大幅收拢，不能误触发三指捏合
             var drag3Back = new FakeTarget();
             CheckBool(sb, "三指拖动折返且手指收拢不误触发捏合", () =>
@@ -1958,6 +1966,18 @@ namespace EdgePad
                     && b[3].u.ki.wVk == 0x11 && b[3].u.ki.dwFlags == 2;
             }, "BuildChord(Ctrl+C) 结构不对");
 
+            // 快捷键录制的键盘钩子生命周期：Start 装上，Stop 必须真的卸载，
+            // 否则 WH_KEYBOARD_LL 会一直挂到进程退出（全系统按键都走托管回调）
+            CheckBool(sb, "快捷键录制钩子生命周期：Start 装上，Stop 卸载", () =>
+            {
+                bool started = HotkeyCapture.Start();
+                if (!started) return !HotkeyCapture.Installed;   // 环境装不上钩子时，至少保证没有半装状态
+                bool up = HotkeyCapture.Installed;
+                HotkeyCapture.Stop();
+                bool down = !HotkeyCapture.Installed;
+                return up && down;
+            }, "录制结束后键盘钩子没有释放");
+
             // 旧版 KeyName 把 OemPlus 输出成 "+"，而 BuildChord 用 '+' 当分隔符，
             // "Ctrl++" 会被切成 ["Ctrl","",""] → 主键 0 → 静默失败。这是本次修的核心 bug。
             CheckBool(sb, "Ctrl+Plus 能解析（旧版会被 '+' 分隔符切碎）", () =>
@@ -2160,6 +2180,35 @@ namespace EdgePad
                     && Engine.StrokeKey3("l") == "PAD.l3"
                     && Engine.StrokeKey3("circle") == "PAD.circle3";
             }, "自录模板绑定键映射不对");
+
+            CheckBool(sb, "自录模板持久化：保存→重载后模板字段完整且仍能匹配", () =>
+            {
+                string p = Path.Combine(Path.GetTempPath(), "edgepad-selftest-stroke.json");
+                try { File.Delete(p); } catch { }
+
+                var s1 = Settings.CreateDefault();
+                var lx = new List<double>(); var ly = new List<double>();
+                StrokeTestDraw(lx, ly, new double[] { 0.2, 0.2, 0.2, 0.8, 0.8, 0.8 });
+                var tpl = new StrokeTemplate("user.persist", "持久化测试", false,
+                    lx.ConvertAll(v => Math.Round(v, 4)).ToArray(), ly.ConvertAll(v => Math.Round(v, 4)).ToArray());
+                tpl.Action = Actions.FromPreset("vol.mute");
+                s1.StrokeTemplates.Add(tpl);
+                s1.Save(p);
+
+                string raw = File.ReadAllText(p);
+                if (!raw.Contains("user.persist") || raw.Contains("[{}]")) return false;   // 序列化确实写进了字段
+
+                var s2 = Settings.Load(p);
+                if (s2.StrokeTemplates == null || s2.StrokeTemplates.Count != 1) return false;
+                var back = s2.StrokeTemplates[0];
+                if (back.Id != "user.persist" || back.Name != "持久化测试" || back.Closed) return false;
+                if (back.Xs == null || back.Xs.Length < 10 || back.Ys == null || back.Ys.Length != back.Xs.Length) return false;
+                if (back.Action == null || back.Action.Value != "VolumeMute") return false;
+
+                // 重载后的模板要还能匹配出同一形状
+                var m = StrokeMatcher.Match(lx, ly, 1000, 1000, new[] { back });
+                return m.Template != null && !m.Ambiguous;
+            }, "自录模板没有真正持久化（字段没被序列化或重载后无法匹配）");
 
             CheckBool(sb, "闭合形状判定：圈算闭合，L 不算", () =>
             {

@@ -85,12 +85,14 @@ namespace EdgePad
             return null;
         }
 
-        /// <summary>三指槽位（固定手势 + 轨迹）。系统三指手势仍会抢事件，设置这些动作时同样要提醒用户先关掉系统手势。</summary>
+        /// <summary>三指槽位（固定手势 + 轨迹 + 自录三指模板）。系统三指手势仍会抢事件，设置这些动作时同样要提醒用户先关掉系统手势。</summary>
         public static bool IsThreeFinger(string key)
         {
-            return key == "PAD.drag3" || key == "PAD.pinchin3" || key == "PAD.pinchout3"
+            if (key == "PAD.drag3" || key == "PAD.pinchin3" || key == "PAD.pinchout3"
                 || key == "PAD.l3" || key == "PAD.x3" || key == "PAD.circle3"
-                || key == "PAD.z3" || key == "PAD.s3";
+                || key == "PAD.z3" || key == "PAD.s3") return true;
+            // 自录模板的三指绑定键（stroke3.*）同样走三指冲突提醒与确认流程
+            return key != null && key.StartsWith("stroke3.", StringComparison.Ordinal);
         }
     }
 
@@ -402,14 +404,15 @@ namespace EdgePad
                 s.Schema = 6;
             }
 
-            // 迁移 6：右边缘双击原来默认留空，v7 起给一个中键（触控板上最缺的就是中键）。
-            // 只补「空且启用」的槽位：用户主动停用过（Enabled=false）的一律不动，
-            // 否则等于把人家特意关掉的开关又打开。
+            // 迁移 6：右边缘双击的默认值只对「新装用户」生效（CreateDefault 给中键）。
+            // 老配置缺这个键时显式钉住留空，防止后面的「缺键补默认」循环把中键塞进来：
+            // 作者文档明确写过右边缘双击默认留空是刻意的（叠加容易误触），
+            // 老用户已经习惯了留空行为，升级后被悄悄塞一个中键反而是惊吓。
+            // 键已存在的一律不动（含被前面迁移清空/停用的，保留它们的开关状态）。
             if (s.Schema < 7)
             {
-                var rt = s.Get("R.tap2");
-                bool blank = rt == null || ((rt.Kind == "none" || string.IsNullOrEmpty(rt.Value)) && rt.Enabled);
-                if (blank) s.Set("R.tap2", Actions.FromPreset("mouse.middle"));
+                if (!s.Bindings.ContainsKey("R.tap2"))
+                    s.Bindings["R.tap2"] = Actions.None();
                 s.Schema = 7;
             }
 

@@ -943,9 +943,9 @@ namespace EdgePad
             cleanup.Start();
 
             var boot = Settings.Load();
-            SoundFx.Enabled = boot.SoundFeedback;
+            SoundFx.Enabled = true;                 // 音频后端常开；「声音反馈」开关在 Engine.Fire 里逐动作判断
             SoundFx.Volume = boot.SoundVolume;
-            ClickSound.Enabled = boot.ClickSound;
+            ClickSound.Enabled = boot.ClickSound;   // 触摸板点击「哒」声有自己独立的开关
             SoundFx.Prewarm();      // 把「哒」提前渲好，别等第一次点击时才在钩子线程里合成
 
             var mw = new MainWindow();

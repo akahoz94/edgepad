@@ -27,6 +27,7 @@ namespace EdgePad
         private readonly List<double> _twoY = new List<double>();
 
         private int _fires;    // 本次手势已触发的动作次数（收尾日志用）
+        private long _lastFeedbackMs;   // 上次手势执行音的时间（600ms 节流）
         private int _reversals; // 连续动作里反向的次数（抖动/手掌会一直来回）
         private long _firstRevMs;
         private int _lastDir;
@@ -1308,8 +1309,18 @@ namespace EdgePad
             _fires++;
             Fired?.Invoke(key, spec);
             if (DryRun) return;                 // 自检不回放声音
-            // 动作本身不发声：滑动、调节、媒体键这些都不该有声音。
-            // 只有真实的鼠标点击（单击 / 双击 / 右键）才响，判据在 ClickSound 里。
+
+            // 手势执行音回执（「声音反馈」开关，替代物理震动）：动作真的执行了就轻响一声「嗒」。
+            // 滚动（连续触发）、鼠标动作（点击音由 ClickSound 独立开关管）、拖动类不响；
+            // 600ms 节流，防止按住边缘连续调音量时「嗒嗒嗒」刷屏。
+            if (S.SoundFeedback && SoundFx.Enabled
+                && spec.Kind != "scroll" && spec.Kind != "mouse"
+                && spec.Kind != "windowdrag" && spec.Kind != "mousedrag" && spec.Kind != "middledrag"
+                && Environment.TickCount64 - _lastFeedbackMs >= 600)
+            {
+                _lastFeedbackMs = Environment.TickCount64;
+                SoundFx.Tick();
+            }
 
             if (spec.Kind == "syslock")
             {
