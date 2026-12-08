@@ -77,6 +77,22 @@ namespace EdgePad
         private const int ThreeArmMs = 70;
         private const double ThreeTriggerDist = 0.06;
 
+        // 模拟鼠标拖拽的指针加速度状态（三指/五指共用）
+        private double _dragLastCx, _dragLastCy;
+        private long _dragLastMs;
+        private double _dragCurX, _dragCurY;
+        private double _dragVelEma;
+
+        // 抬手接力（Drag Lock）：小触控板长距离拖拽时，抬手后短窗口内重新落指可无缝续拖
+        private int _mouseRelayButton;      // 0=无 / 1=左键 / 2=中键
+        private int _mouseRelayFingers;     // 3=三指 / 5=五指
+        private long _mouseRelayAtMs;
+        private long _mouseRelayOtherAtMs;
+        private double _mouseRelayOtherX0, _mouseRelayOtherY0;
+        internal const int MouseDragRelayMs = 360;
+        private const int MouseRelayGraceMs = 60;
+        private const double MouseRelayBreakDist = 0.02;
+
         private sealed class PalmTrack
         {
             public bool Palm;
@@ -97,6 +113,7 @@ namespace EdgePad
         {
             long now = Now();
             _lastKeyMs = now;
+            if (_mouseRelayButton != 0) FlushMouseRelay("按键打断");
             if (NumpadMode.On) NumpadMode.OnPhysicalKeystroke(now, S);
         }
 
@@ -286,6 +303,7 @@ namespace EdgePad
         {
             long now = Now();
             TryFirePendingDouble(now);
+            CheckMouseRelayTimeout(now);
             if (NumpadMode.On) NumpadMode.Tick(now, S, DryRun);
             if (RadialMenuMode.Tick(now, S, DryRun))
             {
@@ -295,8 +313,9 @@ namespace EdgePad
             if (now - _lastSampleMs <= 80) return;
             if (_twoActive) FinishTwo(_lastSampleMs);
             if (_down) EndGesture(_lastSampleMs);
-            if (_dragging) EndDrag();
-            if (_threeDragging) EndThreeDrag();
+            if (_dragging) EndDrag(allowRelay: true, liftMs: _lastSampleMs);
+            if (_threeDragging) EndThreeDrag(allowRelay: true, liftMs: _lastSampleMs);
+            CheckMouseRelayTimeout(now);
             _fiveActive = false;
             _fiveDragLocked = false;
             _threeActive = false;
@@ -364,6 +383,7 @@ namespace EdgePad
         public void OnSample(List<Contact> contacts, int cc, int maxX, int maxY)
         {
             long now = Now();
+            CheckMouseRelayTimeout(now);
 
             // 数字小键盘模式：最高优先级拦截（高于圆盘、视频模式与边缘手势，且不受右下角 PalmGuard 与自身按键 TypingGuard 干扰）
             if (NumpadMode.On)
@@ -376,6 +396,7 @@ namespace EdgePad
                 if (_down || _fiveActive || _threeActive) Reset();
                 if (_dragging) EndDrag();
                 if (_threeDragging) EndThreeDrag();
+                FlushMouseRelay("数字小键盘接管");
                 _lastSampleMs = now;
                 NumpadMode.HandleSample(contacts, cc, maxX, maxY, now, S, DryRun);
                 return;
@@ -392,6 +413,7 @@ namespace EdgePad
                 if (_down || _fiveActive || _threeActive) Reset();
                 if (_dragging) EndDrag();
                 if (_threeDragging) EndThreeDrag();
+                FlushMouseRelay("圆盘菜单接管");
                 _lastSampleMs = now;
                 RadialMenuMode.HandleSample(contacts, cc, maxX, maxY, now, S, DryRun);
                 return;
@@ -403,6 +425,7 @@ namespace EdgePad
                 if (_down || _fiveActive || _threeActive) Reset();
                 if (_dragging) EndDrag();
                 if (_threeDragging) EndThreeDrag();
+                FlushMouseRelay("打字暂停");
                 _fiveActive = false;
                 _threeActive = false;
                 return;
@@ -419,6 +442,7 @@ namespace EdgePad
                 if (_down) EndGesture(now);
                 EndDrag();
                 EndThreeDrag();
+                FlushMouseRelay("总开关关闭");
                 _fiveActive = false;
                 _threeActive = false;
                 return;
@@ -426,6 +450,41 @@ namespace EdgePad
 
             if (_down && now - _lastSampleMs > 80) EndGesture(_lastSampleMs);
             _lastSampleMs = now;
+
+            // 抬手接力保持态：等待同指重新落板续拖，或超时/其它触点打断时松开按键
+            if (_mouseRelayButton != 0)
+            {
+                if (n == 0)
+                {
+                    _mouseRelayOtherAtMs = 0;
+                    return;
+                }
+                if (_mouseRelayFingers == 5 && n >= 5)
+                {
+                    ResumeFiveMouseRelay(contacts, maxX, maxY, now);
+                    return;
+                }
+                if (_mouseRelayFingers == 3 && n == 3 && ccEff == 3)
+                {
+                    ResumeThreeMouseRelay(contacts, maxX, maxY, now);
+                    return;
+                }
+                double rnx = contacts[0].X / Math.Max(1, maxX);
+                double rny = contacts[0].Y / Math.Max(1, maxY);
+                if (_mouseRelayOtherAtMs == 0)
+                {
+                    _mouseRelayOtherAtMs = now;
+                    _mouseRelayOtherX0 = rnx;
+                    _mouseRelayOtherY0 = rny;
+                    return;
+                }
+                if (now - _mouseRelayOtherAtMs <= MouseRelayGraceMs
+                    && Math.Max(Math.Abs(rnx - _mouseRelayOtherX0), Math.Abs(rny - _mouseRelayOtherY0)) < MouseRelayBreakDist)
+                {
+                    return;
+                }
+                FlushMouseRelay("其它触点打断");
+            }
 
             // 圆盘菜单触发监测（底边缘中段单指长按 / 第二指零等待快开）
             if (RadialMenuMode.HandleSample(contacts, ccEff, maxX, maxY, now, S, DryRun))
@@ -442,8 +501,8 @@ namespace EdgePad
             {
                 if (VideoMode.On) VideoMode.TryHandleMulti(contacts, ccEff, maxX, maxY, now, S, DryRun);
                 if (_down) EndGesture(now);          // EndGesture 内部 Reset 会清 _multi
-                EndDrag();
-                EndThreeDrag();
+                EndDrag(allowRelay: true, liftMs: now);
+                EndThreeDrag(allowRelay: true, liftMs: now);
                 _fiveActive = false;
                 _fiveDragLocked = false;
                 _pinchFired = false;
@@ -748,6 +807,7 @@ namespace EdgePad
                     _dragY0 = y;
                     _dragCx = cx;
                     _dragCy = cy;
+                    BeginMouseDragMotion(x, y, cx, cy, nowMs);
                     if (isMid) Target.MiddleMouseDown();
                     else Target.MouseDown();
                     string label = isMid ? "五指中键拖拽" : "五指左键拖拽";
@@ -781,14 +841,14 @@ namespace EdgePad
                 return;
             }
 
-            int mdx = (int)Math.Round((cx - _dragCx) * Target.ScreenWidth * S.DragGain);
-            int mdy = (int)Math.Round((cy - _dragCy) * Target.ScreenHeight * S.DragGain);
             if (_dragMouseButton != 0)
             {
-                Target.MouseMoveTo(_dragX0 + mdx, _dragY0 + mdy);
+                StepMouseDragMotion(cx, cy, nowMs);
                 return;
             }
 
+            int mdx = (int)Math.Round((cx - _dragCx) * Target.ScreenWidth * S.DragGain);
+            int mdy = (int)Math.Round((cy - _dragCy) * Target.ScreenHeight * S.DragGain);
             Target.Move(_dragHwnd, _dragX0 + mdx, _dragY0 + mdy);
             // 窗口挪到哪，指针就跟到哪（保持抓取时指针在窗口内的相对位置）
             FollowDragCursor(_dragHwnd);
@@ -916,6 +976,7 @@ namespace EdgePad
                     _threeY0 = my;
                     _threeCx = cx;
                     _threeCy = cy;
+                    BeginMouseDragMotion(mx, my, cx, cy, nowMs);
                     if (isMid) Target.MiddleMouseDown();
                     else Target.MouseDown();
                     string label = isMid ? "三指中键拖拽" : "三指左键拖拽";
@@ -924,9 +985,7 @@ namespace EdgePad
                     return;
                 }
 
-                int mdx = (int)Math.Round((cx - _threeCx) * Target.ScreenWidth * S.DragGain);
-                int mdy = (int)Math.Round((cy - _threeCy) * Target.ScreenHeight * S.DragGain);
-                Target.MouseMoveTo(_threeX0 + mdx, _threeY0 + mdy);
+                StepMouseDragMotion(cx, cy, nowMs);
                 return;
             }
 
@@ -964,7 +1023,7 @@ namespace EdgePad
             Trace?.Invoke("三指拖动取消");
         }
 
-        public void EndThreeDrag()
+        public void EndThreeDrag(bool allowRelay = false, long liftMs = 0)
         {
             if (!_threeDragging) return;
             _threeDragging = false;
@@ -972,8 +1031,13 @@ namespace EdgePad
             {
                 int btn = _threeMouseButton;
                 _threeMouseButton = 0;
-                if (btn == 2) Target.MiddleMouseUp(); else Target.MouseUp();
                 EndDragCursor();
+                if (allowRelay)
+                {
+                    EnterMouseRelay(btn, 3, liftMs > 0 ? liftMs : Now());
+                    return;
+                }
+                if (btn == 2) Target.MiddleMouseUp(); else Target.MouseUp();
                 Trace?.Invoke(btn == 2 ? "三指中键拖拽结束" : "三指左键拖拽结束");
                 return;
             }
@@ -1021,7 +1085,7 @@ namespace EdgePad
             Trace?.Invoke("五指拖动取消（判定为捏合）");
         }
 
-        public void EndDrag()
+        public void EndDrag(bool allowRelay = false, long liftMs = 0)
         {
             if (!_dragging) return;
             _dragging = false;
@@ -1029,8 +1093,13 @@ namespace EdgePad
             {
                 int btn = _dragMouseButton;
                 _dragMouseButton = 0;
-                if (btn == 2) Target.MiddleMouseUp(); else Target.MouseUp();
                 EndDragCursor();
+                if (allowRelay)
+                {
+                    EnterMouseRelay(btn, 5, liftMs > 0 ? liftMs : Now());
+                    return;
+                }
+                if (btn == 2) Target.MiddleMouseUp(); else Target.MouseUp();
                 Trace?.Invoke(btn == 2 ? "五指中键拖拽结束" : "五指左键拖拽结束");
                 return;
             }
@@ -1052,6 +1121,162 @@ namespace EdgePad
 
             _dragHwnd = IntPtr.Zero;
             Trace?.Invoke("五指拖动结束");
+        }
+
+        /// <summary>
+        /// 模拟鼠标拖拽的指针加速度倍率曲线（仿 Windows 精确触控板 / macOS 指针加速度）：
+        /// normSpeed 为触控板归一化移动速度（板宽比例 / 秒）。
+        /// 慢速微调保持低倍率（~0.55x~0.80x），中速自然跟手（~1.15x），快速划动平滑加速至最高 ~3.4x。
+        /// </summary>
+        internal static double CalcMouseDragAccel(double normSpeed)
+        {
+            if (normSpeed <= 0) return 0.55;
+            return 0.55 + 2.85 * (1.0 - Math.Exp(-Math.Pow(normSpeed / 1.15, 1.35)));
+        }
+
+        private void BeginMouseDragMotion(int startX, int startY, double cx, double cy, long nowMs)
+        {
+            _dragCurX = startX;
+            _dragCurY = startY;
+            _dragLastCx = cx;
+            _dragLastCy = cy;
+            _dragLastMs = nowMs;
+            _dragVelEma = 0;
+        }
+
+        private void ResumeMouseDragMotion(double cx, double cy, long nowMs)
+        {
+            _dragLastCx = cx;
+            _dragLastCy = cy;
+            _dragLastMs = nowMs;
+            _dragVelEma = 0;
+        }
+
+        private void StepMouseDragMotion(double cx, double cy, long nowMs)
+        {
+            double dcx = cx - _dragLastCx;
+            double dcy = cy - _dragLastCy;
+            _dragLastCx = cx;
+            _dragLastCy = cy;
+            long rawDt = nowMs - _dragLastMs;
+            _dragLastMs = nowMs;
+            if (dcx == 0 && dcy == 0) return;
+
+            double dtSec = Math.Max(4.0, Math.Min(80.0, rawDt > 0 ? rawDt : 8.0)) / 1000.0;
+            double vInst = Math.Sqrt(dcx * dcx + dcy * dcy) / dtSec;
+            if (rawDt > 50) _dragVelEma *= 0.5;
+            _dragVelEma = _dragVelEma <= 0 ? vInst : (_dragVelEma * 0.55 + vInst * 0.45);
+
+            double accel = CalcMouseDragAccel(_dragVelEma);
+            double dx = dcx * Target.ScreenWidth * S.DragGain * accel;
+            double dy = dcy * Target.ScreenHeight * S.DragGain * accel;
+
+            _dragCurX += dx;
+            _dragCurY += dy;
+
+            int vx, vy, vw, vh;
+            if (Target.TryGetVirtualScreen(out vx, out vy, out vw, out vh) && vw > 0 && vh > 0)
+            {
+                if (_dragCurX < vx) _dragCurX = vx;
+                else if (_dragCurX > vx + vw - 1) _dragCurX = vx + vw - 1;
+                if (_dragCurY < vy) _dragCurY = vy;
+                else if (_dragCurY > vy + vh - 1) _dragCurY = vy + vh - 1;
+            }
+
+            Target.MouseMoveTo((int)Math.Round(_dragCurX), (int)Math.Round(_dragCurY));
+        }
+
+        private void EnterMouseRelay(int btn, int fingers, long atMs)
+        {
+            _mouseRelayButton = btn;
+            _mouseRelayFingers = fingers;
+            _mouseRelayAtMs = atMs;
+            _mouseRelayOtherAtMs = 0;
+            string who = (fingers == 5 ? "五指" : "三指") + (btn == 2 ? "中键拖拽" : "左键拖拽");
+            Trace?.Invoke(who + "：进入抬手接力窗口");
+        }
+
+        private void CheckMouseRelayTimeout(long now)
+        {
+            if (_mouseRelayButton != 0 && now - _mouseRelayAtMs >= MouseDragRelayMs)
+                FlushMouseRelay("接力窗口结束");
+        }
+
+        public void FlushMouseRelay(string reason = null)
+        {
+            if (_mouseRelayButton == 0) return;
+            int btn = _mouseRelayButton;
+            int fingers = _mouseRelayFingers;
+            _mouseRelayButton = 0;
+            _mouseRelayFingers = 0;
+            _mouseRelayAtMs = 0;
+            _mouseRelayOtherAtMs = 0;
+            if (btn == 2) Target.MiddleMouseUp(); else Target.MouseUp();
+            string who = (fingers == 5 ? "五指" : "三指") + (btn == 2 ? "中键拖拽" : "左键拖拽");
+            Trace?.Invoke(who + "结束" + (string.IsNullOrEmpty(reason) ? "" : "（" + reason + "）"));
+        }
+
+        private void ResumeThreeMouseRelay(List<Contact> contacts, int maxX, int maxY, long now)
+        {
+            int btn = _mouseRelayButton;
+            _mouseRelayButton = 0;
+            _mouseRelayFingers = 0;
+            _mouseRelayAtMs = 0;
+            _mouseRelayOtherAtMs = 0;
+
+            double cx = 0, cy = 0;
+            foreach (var c in contacts) { cx += c.X / Math.Max(1, maxX); cy += c.Y / Math.Max(1, maxY); }
+            cx /= contacts.Count;
+            cy /= contacts.Count;
+
+            _threeActive = true;
+            _threeDragging = true;
+            _threeDragLocked = true;
+            _threeMouseButton = btn;
+            _threeHwnd = IntPtr.Zero;
+            _threePinchFired = false;
+            _threeFired = false;
+            _threeAtMs = now - ThreeArmMs;
+            _lastThreeMs = now;
+            _threeCx = cx;
+            _threeCy = cy;
+            _threeC0x = cx;
+            _threeC0y = cy;
+            _threeMaxDrift = PinchMaxDrift;
+            _multi = true;
+            ResumeMouseDragMotion(cx, cy, now);
+            Trace?.Invoke((btn == 2 ? "三指中键拖拽" : "三指左键拖拽") + "：抬手接力续拖");
+        }
+
+        private void ResumeFiveMouseRelay(List<Contact> contacts, int maxX, int maxY, long now)
+        {
+            int btn = _mouseRelayButton;
+            _mouseRelayButton = 0;
+            _mouseRelayFingers = 0;
+            _mouseRelayAtMs = 0;
+            _mouseRelayOtherAtMs = 0;
+
+            double cx = 0, cy = 0;
+            foreach (var c in contacts) { cx += c.X / Math.Max(1, maxX); cy += c.Y / Math.Max(1, maxY); }
+            cx /= contacts.Count;
+            cy /= contacts.Count;
+
+            _fiveActive = true;
+            _dragging = true;
+            _fiveDragLocked = true;
+            _dragMouseButton = btn;
+            _dragHwnd = IntPtr.Zero;
+            _pinchFired = false;
+            _fiveAtMs = now - DragArmMs;
+            _lastFiveMs = now;
+            _dragCx = cx;
+            _dragCy = cy;
+            _c0x = cx;
+            _c0y = cy;
+            _fiveMaxDrift = PinchMaxDrift;
+            _multi = true;
+            ResumeMouseDragMotion(cx, cy, now);
+            Trace?.Invoke((btn == 2 ? "五指中键拖拽" : "五指左键拖拽") + "：抬手接力续拖");
         }
 
         private void HandleAxis(string edge, double delta, bool vertical)
@@ -1503,6 +1728,7 @@ namespace EdgePad
             RadialMenuMode.ResetAll();
             EndDrag();
             EndThreeDrag();
+            FlushMouseRelay("退出");
             Reset();
         }
     }

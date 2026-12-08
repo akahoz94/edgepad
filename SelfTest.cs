@@ -1310,7 +1310,7 @@ namespace EdgePad
             }, "吸附=" + snapFollowTarget.SnapApplies + " 指针=("
                + snapFollowTarget.LastCursorX + "," + snapFollowTarget.LastCursorY + ")");
 
-            // CD 三指拖动：绑定模拟左键拖拽（按下 → 移动 → 抬起）
+            // CD 三指拖动：绑定模拟左键拖拽（按下 → 移动 → 抬手接力超时后抬起）
             var threeMouseTarget = new FakeTarget();
             CheckBool(sb, "三指模拟左键拖拽", () =>
             {
@@ -1323,11 +1323,104 @@ namespace EdgePad
                     Feed(e, 3, 900, 600); t3m += 10;
                     Feed(e, 3, 1080, 727.5); t3m += 10;
                     Feed(e, 0, 0, 0);
+                    t3m += Engine.MouseDragRelayMs + 20;
+                    e.Tick();
                 }, null, () => t3m);
                 return threeMouseTarget.MouseDowns == 1 && threeMouseTarget.MouseUps == 1
-                    && threeMouseTarget.MouseMoves == 1 && threeMouseTarget.LastMouseX == 400 && threeMouseTarget.LastMouseY == 400;
+                    && threeMouseTarget.MouseMoves == 1 && threeMouseTarget.LastMouseX > 400 && threeMouseTarget.LastMouseY > 400;
             }, "down=" + threeMouseTarget.MouseDowns + " up=" + threeMouseTarget.MouseUps
                + " moves=" + threeMouseTarget.MouseMoves + " pos=(" + threeMouseTarget.LastMouseX + "," + threeMouseTarget.LastMouseY + ")");
+
+            // CD2 模拟左键拖拽指针加速度：相同触控板位移下，快速滑动比慢速微调走得更远
+            var slowDragTarget = new FakeTarget { CursorX0 = 100, CursorY0 = 100 };
+            var fastDragTarget = new FakeTarget { CursorX0 = 100, CursorY0 = 100 };
+            CheckBool(sb, "模拟左键拖拽速度加速度曲线", () =>
+            {
+                long ts = 1000;
+                Play(e =>
+                {
+                    e.Target = slowDragTarget;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("mousedrag"));
+                    Feed(e, 3, 360, 600); ts += 80;
+                    Feed(e, 3, 360, 600);
+                    // 慢速移动 20% 板宽（360px 触控板距离，分 40 帧共 1600ms）
+                    for (int i = 1; i <= 40; i++) { ts += 40; Feed(e, 3, 360 + i * 9.0, 600); }
+                    Feed(e, 0, 0, 0);
+                    ts += Engine.MouseDragRelayMs + 20;
+                    e.Tick();
+                }, null, () => ts);
+
+                long tf = 1000;
+                Play(e =>
+                {
+                    e.Target = fastDragTarget;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("mousedrag"));
+                    Feed(e, 3, 360, 600); tf += 80;
+                    Feed(e, 3, 360, 600);
+                    // 快速移动相同 20% 板宽（360px 触控板距离，分 10 帧共 80ms）
+                    for (int i = 1; i <= 10; i++) { tf += 8; Feed(e, 3, 360 + i * 36.0, 600); }
+                    Feed(e, 0, 0, 0);
+                    tf += Engine.MouseDragRelayMs + 20;
+                    e.Tick();
+                }, null, () => tf);
+
+                int slowDx = slowDragTarget.LastMouseX - 100;
+                int fastDx = fastDragTarget.LastMouseX - 100;
+                return slowDragTarget.MouseUps == 1 && fastDragTarget.MouseUps == 1
+                    && slowDx > 80 && slowDx < 200
+                    && fastDx > slowDx * 2;
+            }, "慢速dx=" + (slowDragTarget.LastMouseX - 100) + " 快速dx=" + (fastDragTarget.LastMouseX - 100));
+
+            // CD3 模拟左键拖拽抬手接力（小触控板长距离续拖）与按键立即释放
+            var relayTarget = new FakeTarget { CursorX0 = 100, CursorY0 = 200 };
+            var keyBreakTarget = new FakeTarget { CursorX0 = 100, CursorY0 = 200 };
+            CheckBool(sb, "模拟左键拖拽抬手接力续拖与按键立即释放", () =>
+            {
+                int midX = 0;
+                int upDuringRelay = -1;
+                long tr = 1000;
+                Play(e =>
+                {
+                    e.Target = relayTarget;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("mousedrag"));
+                    // 第一段拖到右侧边缘
+                    Feed(e, 3, 900, 600); tr += 80;
+                    Feed(e, 3, 900, 600);
+                    for (int i = 1; i <= 10; i++) { tr += 16; Feed(e, 3, 900 + i * 45.0, 600); }
+                    midX = relayTarget.LastMouseX;
+                    // 抬手后 180ms 内（小于接力窗口）移回左侧重新三指落板续拖
+                    tr += 10; Feed(e, 0, 0, 0);
+                    tr += 180; e.Tick();
+                    upDuringRelay = relayTarget.MouseUps;
+                    // 模拟 1→2→3 陆续落板过渡（30ms 内）
+                    Feed(e, 1, 300, 600); tr += 15;
+                    Feed(e, 2, 300, 600); tr += 15;
+                    Feed(e, 3, 300, 600);
+                    for (int i = 1; i <= 10; i++) { tr += 16; Feed(e, 3, 300 + i * 45.0, 600); }
+                    tr += 10; Feed(e, 0, 0, 0);
+                    tr += Engine.MouseDragRelayMs + 20;
+                    e.Tick();
+                }, null, () => tr);
+
+                // 按键打断（例如选完字立刻按 Ctrl+C）：不等待接力超时，立即释放左键
+                long tk = 1000;
+                Play(e =>
+                {
+                    e.Target = keyBreakTarget;
+                    e.S.Set("PAD.drag3", Actions.FromPreset("mousedrag"));
+                    Feed(e, 3, 600, 600); tk += 80;
+                    Feed(e, 3, 600, 600); tk += 16;
+                    Feed(e, 3, 780, 600); tk += 16;
+                    Feed(e, 0, 0, 0);
+                    tk += 30;
+                    e.NotifyKeystroke();
+                }, null, () => tk);
+
+                return relayTarget.MouseDowns == 1 && upDuringRelay == 0 && relayTarget.MouseUps == 1
+                    && relayTarget.LastMouseX > midX + 100
+                    && keyBreakTarget.MouseDowns == 1 && keyBreakTarget.MouseUps == 1;
+            }, "接力down=" + relayTarget.MouseDowns + " up=" + relayTarget.MouseUps
+               + " x=" + relayTarget.LastMouseX + " 按键释放up=" + keyBreakTarget.MouseUps);
 
             // CE 三指拖动：绑定普通快捷键动作，拖过阈值触发一次
             {
@@ -1493,6 +1586,8 @@ namespace EdgePad
                     FeedSpread3(e, 900, 600, 140); tm3 += 10;
                     FeedSpread3(e, 1080, 720, 140); tm3 += 10;
                     Feed(e, 0, 0, 0);
+                    tm3 += Engine.MouseDragRelayMs + 20;
+                    e.Tick();
                 }, null, () => tm3, false);
                 return midDrag3.MiddleMouseDowns == 1 && midDrag3.MiddleMouseUps == 1
                     && midDrag3.MouseDowns == 0 && midDrag3.MouseMoves >= 1;
@@ -1510,6 +1605,8 @@ namespace EdgePad
                     FeedSpread(e, 900, 600, 150); tm5 += 10;
                     FeedSpread(e, 1080, 720, 150); tm5 += 10;
                     Feed(e, 0, 0, 0);
+                    tm5 += Engine.MouseDragRelayMs + 20;
+                    e.Tick();
                 }, null, () => tm5, false);
                 return midDrag5.MiddleMouseDowns == 1 && midDrag5.MiddleMouseUps == 1
                     && midDrag5.MouseDowns == 0 && midDrag5.MouseMoves >= 1;
@@ -1904,6 +2001,15 @@ namespace EdgePad
             public bool CycleWindow(IntPtr hwnd) { CycleCalls++; return true; }
             public bool MaximizeWindow(IntPtr hwnd) { MaxCalls++; return true; }
             public bool TryGetCursor(out int x, out int y) { x = CursorX0; y = CursorY0; return true; }
+
+            public bool TryGetVirtualScreen(out int x, out int y, out int width, out int height)
+            {
+                x = 0;
+                y = 0;
+                width = ScreenWidth;
+                height = ScreenHeight;
+                return true;
+            }
 
             public bool TryGetWindowRect(IntPtr hwnd, out int x, out int y, out int width, out int height)
             {

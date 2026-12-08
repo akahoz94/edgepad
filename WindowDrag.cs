@@ -19,6 +19,7 @@ namespace EdgePad
         bool CycleWindow(IntPtr hwnd);
         bool MaximizeWindow(IntPtr hwnd);
         bool TryGetCursor(out int x, out int y);
+        bool TryGetVirtualScreen(out int x, out int y, out int width, out int height);
         bool TryGetWindowRect(IntPtr hwnd, out int x, out int y, out int width, out int height);
         void SetCursor(int x, int y);
         void MouseDown();
@@ -173,6 +174,22 @@ namespace EdgePad
             if (!Native.GetCursorPos(out p)) { x = 0; y = 0; return false; }
             x = p.X;
             y = p.Y;
+            return true;
+        }
+
+        public bool TryGetVirtualScreen(out int x, out int y, out int width, out int height)
+        {
+            x = Native.GetSystemMetrics(76);                     // SM_XVIRTUALSCREEN
+            y = Native.GetSystemMetrics(77);                     // SM_YVIRTUALSCREEN
+            width = Native.GetSystemMetrics(78);                 // SM_CXVIRTUALSCREEN
+            height = Native.GetSystemMetrics(79);                // SM_CYVIRTUALSCREEN
+            if (width <= 0 || height <= 0)
+            {
+                x = 0;
+                y = 0;
+                width = Math.Max(1, ScreenWidth);
+                height = Math.Max(1, ScreenHeight);
+            }
             return true;
         }
 
