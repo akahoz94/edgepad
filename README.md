@@ -143,9 +143,9 @@ dotnet publish -c Release -r win-x64 --self-contained true \
 ## 自检
 
 ```bash
-EdgePad.exe --selftest        # 手势状态机、视频模式、小键盘、圆盘菜单、三指轨迹与自录手势 151 项
+EdgePad.exe --selftest        # 手势状态机、视频模式、小键盘、圆盘菜单、三指轨迹与自录手势 156 项
 EdgePad.exe --patterntest     # 双指轨迹识别 11 项
-EdgePad.exe --migratetest     # 配置迁移 26 项
+EdgePad.exe --migratetest     # 配置迁移 32 项
 EdgePad.exe --brightnesstest  # 屏幕亮度读写自检
 EdgePad.exe --batterytest     # 无线触摸板电量检测
 EdgePad.exe --perftest        # 单帧处理耗时实测

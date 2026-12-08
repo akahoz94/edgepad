@@ -78,10 +78,13 @@ namespace EdgePad
         public static void Prewarm()
         {
             if (!Enabled) return;
-            if (_tap == null || _tap.Volume != Volume) _tap = Make(BuildTap(), Volume);
-            if (_clickL == null || _clickL.Volume != Volume) _clickL = Make(BuildClickLeft(), Volume);
-            if (_click2 == null || _click2.Volume != Volume) _click2 = Make(BuildClickDouble(), Volume);
-            if (_clickR == null || _clickR.Volume != Volume) _clickR = Make(BuildClickRight(), Volume);
+            lock (_clipLock)
+            {
+                if (_tap == null || _tap.Volume != Volume) _tap = Replace(_tap, BuildTap(), Volume);
+                if (_clickL == null || _clickL.Volume != Volume) _clickL = Replace(_clickL, BuildClickLeft(), Volume);
+                if (_click2 == null || _click2.Volume != Volume) _click2 = Replace(_click2, BuildClickDouble(), Volume);
+                if (_clickR == null || _clickR.Volume != Volume) _clickR = Replace(_clickR, BuildClickRight(), Volume);
+            }
         }
 
         /// <summary>给自检用：按名字渲染一段 WAV 字节（不播放）。</summary>
@@ -112,24 +115,45 @@ namespace EdgePad
         {
             if (!Enabled) return;
             LastPlayed = build.Method.Name;
-            // 音量是按渲染时算进采样里的，所以每段音频各自记自己渲在多少音量上，
-            // 不能用全局标记——否则调过音量后，之前渲过的那些音还是旧音量。
-            if (slot == null || slot.Volume != Volume) slot = Make(build(), Volume);
-            try
+            lock (_clipLock)
             {
-                if (PlaySound(slot.Pin.AddrOfPinnedObject(), IntPtr.Zero, SND_ASYNC | SND_MEMORY | SND_NODEFAULT))
-                    Plays++;
-                else
-                    PlayFails++;
+                // 音量是按渲染时算进采样里的，所以每段音频各自记自己渲在多少音量上，
+                // 不能用全局标记——否则调过音量后，之前渲过的那些音还是旧音量。
+                if (slot == null || slot.Volume != Volume) slot = Replace(slot, build(), Volume);
+                try
+                {
+                    if (PlaySound(slot.Pin.AddrOfPinnedObject(), IntPtr.Zero, SND_ASYNC | SND_MEMORY | SND_NODEFAULT))
+                        Plays++;
+                    else
+                        PlayFails++;
+                }
+                catch { PlayFails++; }
             }
-            catch { PlayFails++; }
         }
 
         private static Clip Make(byte[] wav, int volume)
         {
             var c = new Clip { Data = wav, Volume = volume };
-            c.Pin = GCHandle.Alloc(c.Data, GCHandleType.Pinned);   // 永不释放：SND_ASYNC 期间必须有效
+            c.Pin = GCHandle.Alloc(c.Data, GCHandleType.Pinned);   // 播放期间必须保持有效，替换时统一释放
             return c;
+        }
+
+        // 点击音在钩子线程触发、音量滑条在 UI 线程改 Volume，两边都会走到「重建 Clip」，
+        // 用一把锁把「停播 → 释放旧 Pin → 建新 Clip」串起来，避免句柄累积或释放正在播的 buffer。
+        private static readonly object _clipLock = new object();
+
+        /// <summary>
+        /// 替换一段预渲染音频：先停掉正在播的（SND_ASYNC 持有的就是旧 buffer），
+        /// 再释放旧 GCHandle，最后按新音量重建。频繁拖音量滑条也不会累积 pinned 句柄。
+        /// </summary>
+        private static Clip Replace(Clip old, byte[] wav, int volume)
+        {
+            try { PlaySound(IntPtr.Zero, IntPtr.Zero, 0); } catch { }   // 停止当前异步播放
+            if (old != null)
+            {
+                try { old.Pin.Free(); } catch { }
+            }
+            return Make(wav, volume);
         }
 
         // ---------- 音色 ----------

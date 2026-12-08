@@ -776,7 +776,7 @@ v7 新增一条原则：**新默认值只对新装用户生效**（右边缘双�
 [PASS] 老配置的右边缘双击保持留空（中键默认只对新装用户生效）
 [PASS] 滑动 8 项 / 点击 12 项 / 全板 16 项
 [PASS] 四个角落共 8 个动作
-结果：通过 26 项，失败 0 项
+结果：通过 32 项，失败 0 项
 ```
 
 ### 6.8 “加了双指轨迹后正常操作卡顿”（2026-11-24 排查）
@@ -1154,7 +1154,7 @@ BeginScrub=True
 
 导出的是「手势方案」，不是整份配置：
 
-- 包含：所有 `Bindings`（动作、参数、单独开关）和影响手势的参数——总开关、冻结光标、吸附、手掌区、打字暂停、屏蔽边缘点击、晃动放大、四条边带宽、手掌区位置、阈值、音量 / 亮度 / 滚动步长、拖拽增益；
+- 包含：所有 `Bindings`（动作、参数、单独开关）、用户自录的轨迹模板 `StrokeTemplates`，以及影响手势的参数——总开关、冻结光标、吸附、手掌区、打字暂停、屏蔽边缘点击、晃动放大、四条边带宽、手掌区位置、阈值、音量 / 亮度 / 滚动步长、拖拽增益；
 - 不包含：托盘、开机自启、自动更新、WebDAV 账号、当前标签页、`Schema` 这些机器相关或运行时状态。
 
 文件是带信封的 JSON：
@@ -1166,6 +1166,11 @@ BeginScrub=True
   "Version": 1,
   "SavedAt": "2026-12-05T01:02:03.0000000Z",
   "Bindings": { "L.up": { "Kind": "keys", "Value": "VolumeUp", "Display": "音量 +", "Enabled": true } },
+  "StrokeTemplates": [
+    { "Id": "t1", "Name": "我的 L", "Closed": false, "Enabled": true,
+      "Xs": [0.2, 0.4, 0.6, 0.8], "Ys": [0.2, 0.3, 0.3, 0.2],
+      "Action": { "Kind": "keys", "Value": "Alt+Left", "Display": "后退", "Enabled": true } }
+  ],
   "BandL": 0.1,
   "Threshold": 90
 }
@@ -1174,7 +1179,8 @@ BeginScrub=True
 ### 13.2 导入与校验
 
 - `Version` 必须是 1；`App == EdgePad` 且 `Kind == gesture-profile`；
-- 未知的绑定键直接忽略；未知的动作类型（不是 keys / open / brightness / scroll / windowdrag / mousedrag / windowcycle / windowmax / syslock / videomode）降级成「未设置」；
+- 未知的绑定键直接忽略；未知的动作类型（不是 keys / open / brightness / scroll / windowdrag / mousedrag / middledrag / middleclick / mouse / windowcycle / windowmax / syslock / videomode / numpad）降级成「未设置」；
+- 自录模板逐条校验：坐标必须是有限数值、`Xs`/`Ys` 等长且至少 2 个点，不合格的整条丢弃；模板里的动作走同一套动作白名单；
 - 缺的绑定键用默认方案补齐，数值越界会夹到合理范围（边带 0.02–0.45、阈值 20–300 等）；
 - 导入会覆盖当前映射，界面会弹确认；因为 `open` 动作会执行命令，提示只导入信任的文件。
 
@@ -1192,7 +1198,7 @@ BeginScrub=True
 
 - 认证只支持 Basic（用户名 + 应用密码）；`GET` 下载、`PUT` 上传、`HEAD` 测试连接（不支持 HEAD 时回退 `PROPFIND`）；
 - 密码用 Windows DPAPI（CurrentUser）加密后写进 `settings.json`，换 Windows 账户解不开，需要重填；
-- **合并**（`GestureProfile.Merge`）：逐动作比较本地 / 云端 / 默认值——一边还是默认、另一边改过，就采用改过的一边（采用云端计入 adopted）；两边都改且不一样时保留本地，计入 kept。阈值等参数同样“本地改过优先，否则跟云端”；
+- **合并**（`GestureProfile.Merge`）：逐动作比较本地 / 云端 / 默认值——一边还是默认、另一边改过，就采用改过的一边（采用云端计入 adopted）；两边都改且不一样时保留本地，计入 kept。阈值等参数同样“本地改过优先，否则跟云端”；自录模板按 `Id` 合并，同 `Id` 本地优先，云端独有的补进来；
 - 「同步」= MKCOL → GET → 文件不存在就上传本地；存在就合并、应用到本地并上传合并结果；内容一致提示已是最新；
 - 「上传本地 / 下载远端」是覆盖（下载前确认）。
 

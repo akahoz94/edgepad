@@ -26,7 +26,7 @@ namespace EdgePad
             var sa = Settings.Load(a);
             Check(sb, "老 L.tap 改名成 L.tap2 且内容不变", sa.Get("L.tap2").Value == "VolumeMute", ref pass, ref fail);
             Check(sb, "老键 L.tap 已被移除", !sa.Bindings.ContainsKey("L.tap"), ref pass, ref fail);
-            Check(sb, "Schema → 7", sa.Schema == 7, ref pass, ref fail);
+            Check(sb, "Schema → 8", sa.Schema == 8, ref pass, ref fail);
             Check(sb, "圆盘默认长按时间迁移至 400ms", sa.Radial != null && sa.Radial.HoldMs == 400, ref pass, ref fail);
 
             // A2 老配置的 R.tap=静音 → 先按 v1 清空，再改名。v7 起「右边缘双击=中键」只对
@@ -74,6 +74,25 @@ namespace EdgePad
             Check(sb, "用户自定义 T.left/T.right 迁移时不覆盖",
                 sc4.Get("T.left").Value == "Ctrl+Z" && sc4.Get("T.right").Value == "Ctrl+Y",
                 ref pass, ref fail);
+
+            // C5 回归：Schema 6 老配置的圆盘长按 240ms 必须迁移到 400ms。
+            // v1.6.1 的 R.tap2 迁移曾把 Schema 提前升到 7，导致上游这条迁移变成死代码。
+            string c5 = System.IO.Path.Combine(dir, "c5.json");
+            File.WriteAllText(c5, "{\"Schema\":6,\"Radial\":{\"HoldMs\":240},\"Bindings\":{}}");
+            var sc5 = Settings.Load(c5);
+            Check(sb, "Schema 6 + Radial.HoldMs 240 → 升级后 400ms",
+                sc5.Radial != null && sc5.Radial.HoldMs == 400, ref pass, ref fail);
+            Check(sb, "Schema 6 迁移完成后版本号为 8", sc5.Schema == 8, ref pass, ref fail);
+            Check(sb, "Schema 6 老配置 R.tap2 仍保持留空（不悄悄塞中键）",
+                sc5.Get("R.tap2").Kind == "none", ref pass, ref fail);
+
+            // C6 旧「鼠标中键」预设（Kind=mouse, Value=middle）收敛到 middleclick，且保留启用状态
+            string c6 = System.IO.Path.Combine(dir, "c6.json");
+            File.WriteAllText(c6, "{\"Schema\":6,\"Bindings\":{\"L.tap2\":{\"Kind\":\"mouse\",\"Value\":\"middle\",\"Display\":\"鼠标中键\",\"Enabled\":true},\"T.tap2\":{\"Kind\":\"mouse\",\"Value\":\"middle\",\"Display\":\"鼠标中键\",\"Enabled\":false},\"R.tap2\":{\"Kind\":\"mouse\",\"Value\":\"right\",\"Display\":\"鼠标右键\",\"Enabled\":true}}}");
+            var sc6 = Settings.Load(c6);
+            Check(sb, "旧 mouse/middle 收敛为 middleclick", sc6.Get("L.tap2").Kind == "middleclick", ref pass, ref fail);
+            Check(sb, "收敛后保留原来的启用状态", sc6.Get("T.tap2").Kind == "middleclick" && !sc6.Get("T.tap2").Enabled, ref pass, ref fail);
+            Check(sb, "其它鼠标键（右键）不被误改", sc6.Get("R.tap2").Kind == "mouse" && sc6.Get("R.tap2").Value == "right", ref pass, ref fail);
 
             // D v4 配置原样
             string d = System.IO.Path.Combine(dir, "d.json");

@@ -1718,6 +1718,38 @@ namespace EdgePad
                     && s2.Get("PAD.drag3").Kind == "middledrag";
             }, "middleclick 触发或方案序列化异常");
 
+            // CM3b 回归：Kind = "mouse" 的绑定在方案导入导出 / 云同步中不能被静默清成 none
+            CheckBool(sb, "mouse 类绑定在方案往返中保留（不被静默清空）", () =>
+            {
+                var s1 = Settings.CreateDefault();
+                s1.Set("L.tap2", new ActionSpec { Kind = "mouse", Value = "right", Display = "鼠标右键", Enabled = true });
+                string json = GestureProfile.FromSettings(s1).ToJson();
+                var parsed = GestureProfile.Parse(json);
+                if (parsed == null) return false;
+                var s2 = Settings.CreateDefault();
+                parsed.ApplyTo(s2);
+                return s2.Get("L.tap2").Kind == "mouse" && s2.Get("L.tap2").Value == "right";
+            }, "mouse 绑定被方案清理成 none");
+
+            // CM3c 回归：用户自录的手势模板要跟着方案一起导出导入（跨设备同步不丢）
+            CheckBool(sb, "自录手势模板随方案往返保留", () =>
+            {
+                var s1 = Settings.CreateDefault();
+                var tpl = new StrokeTemplate("t1", "我的 L", false,
+                    new[] { 0.2, 0.4, 0.6, 0.8 }, new[] { 0.2, 0.3, 0.3, 0.2 });
+                tpl.Action = Actions.FromPreset("nav.back");
+                s1.StrokeTemplates.Add(tpl);
+                string json = GestureProfile.FromSettings(s1).ToJson();
+                var parsed = GestureProfile.Parse(json);
+                if (parsed == null) return false;
+                var s2 = Settings.CreateDefault();
+                parsed.ApplyTo(s2);
+                if (s2.StrokeTemplates.Count != 1) return false;
+                var r = s2.StrokeTemplates[0];
+                return r.Id == "t1" && r.Name == "我的 L" && r.Xs != null && r.Xs.Length == 4
+                    && r.Action != null && r.Action.Kind == "keys" && r.Action.Value == "Alt+Left";
+            }, "自录模板在方案往返中丢失或动作被清空");
+
             // CM4 开机自启默认开启，用户关闭并保存后重新加载保持关闭
             CheckBool(sb, "开机自启默认开启且可持久化关闭", () =>
             {
@@ -2137,13 +2169,15 @@ namespace EdgePad
                 return !MouseAction.IsValid("nope") && !MouseAction.IsValid("");
             }, "IsValid 判定不对");
 
-            CheckBool(sb, "预设里有「鼠标中键」并能被默认绑定引用", () =>
+            CheckBool(sb, "中键预设只有一条（middleclick），默认右边缘双击引用它", () =>
             {
-                var p = Actions.Find("mouse.middle");
-                if (p == null || p.Kind != "mouse" || p.Value != "middle") return false;
+                // 预设列表里不能再有重复的「鼠标中键」（mouse.middle），否则下拉出现两条
+                if (Actions.Find("mouse.middle") != null) return false;
+                var p = Actions.Find("middleclick");
+                if (p == null || p.Kind != "middleclick") return false;
                 var d = Settings.CreateDefault();
-                return d.Get("R.tap2").Kind == "mouse" && d.Get("R.tap2").Value == "middle";
-            }, "中键预设或默认绑定缺失");
+                return d.Get("R.tap2").Kind == "middleclick";
+            }, "中键预设去重或默认绑定不对");
 
             // ===== 声音反馈 =====
 
@@ -2387,6 +2421,16 @@ namespace EdgePad
                     && b[0].u.mi.dwExtraInfo == ClickSound.Tag
                     && b[1].u.mi.dwExtraInfo == ClickSound.Tag;
             }, "注入点击缺少标记");
+
+            CheckBool(sb, "中键按下/抬起（拖动用）也带点击音标记", () =>
+            {
+                var down = SystemWindowTarget.BuildMiddleButton(0x0020);
+                var up = SystemWindowTarget.BuildMiddleButton(0x0040);
+                return down.type == 0 && down.u.mi.dwFlags == 0x0020
+                    && up.u.mi.dwFlags == 0x0040
+                    && down.u.mi.dwExtraInfo == ClickSound.Tag
+                    && up.u.mi.dwExtraInfo == ClickSound.Tag;
+            }, "中键分步注入缺少点击音标记");
 
             CheckBool(sb, "点击音：物理鼠标静音，触摸板轻点发声", () =>
             {

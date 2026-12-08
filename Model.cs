@@ -123,8 +123,8 @@ namespace EdgePad
             new Preset { Id = "nav.back",   Name = "后退",            Value = "Alt+Left" },
             new Preset { Id = "nav.fwd",    Name = "前进",            Value = "Alt+Right" },
 
-            // 鼠标按键：EdgePad 原来只有左键（拖动用），中键/右键/侧键是这次补上的
-            new Preset { Id = "mouse.middle",  Name = "鼠标中键",            Kind = "mouse", Value = "middle" },
+            // 鼠标按键：EdgePad 原来只有左键（拖动用），中键/右键/侧键是这次补上的。
+            // 中键不单独设预设——沿用上游的 middleclick（圆盘编辑器也认它），避免下拉列表出现两条「中键」。
             new Preset { Id = "mouse.right",   Name = "鼠标右键",            Kind = "mouse", Value = "right" },
             new Preset { Id = "mouse.left",    Name = "鼠标左键单击",        Kind = "mouse", Value = "left" },
             new Preset { Id = "mouse.back",    Name = "鼠标后退键（侧键 1）", Kind = "mouse", Value = "back" },
@@ -253,7 +253,7 @@ namespace EdgePad
         public static Settings CreateDefault()
         {
             var s = new Settings();
-            s.Schema = 7;
+            s.Schema = 8;
             s.ProfileSavedAt = DateTime.UtcNow;
             s.Bindings["L.up"] = Actions.FromPreset("vol.up");
             s.Bindings["L.down"] = Actions.FromPreset("vol.down");
@@ -264,7 +264,7 @@ namespace EdgePad
             s.Bindings["B.left"] = Actions.FromPreset("nav.back");
             s.Bindings["B.right"] = Actions.FromPreset("nav.fwd");
             s.Bindings["L.tap2"] = Actions.FromPreset("vol.mute");
-            s.Bindings["R.tap2"] = Actions.FromPreset("mouse.middle");   // 右边缘双击 = 中键（原来留空）
+            s.Bindings["R.tap2"] = Actions.FromPreset("middleclick");   // 右边缘双击 = 中键（原来留空）
             s.Bindings["T.tap2"] = Actions.FromPreset("shot");
             s.Bindings["B.tap2"] = Actions.FromPreset("media.play");
 
@@ -404,16 +404,33 @@ namespace EdgePad
                 s.Schema = 6;
             }
 
-            // 迁移 6：右边缘双击的默认值只对「新装用户」生效（CreateDefault 给中键）。
+            // 迁移 7：右边缘双击的默认值只对「新装用户」生效（CreateDefault 给中键）。
             // 老配置缺这个键时显式钉住留空，防止后面的「缺键补默认」循环把中键塞进来：
             // 作者文档明确写过右边缘双击默认留空是刻意的（叠加容易误触），
             // 老用户已经习惯了留空行为，升级后被悄悄塞一个中键反而是惊吓。
             // 键已存在的一律不动（含被前面迁移清空/停用的，保留它们的开关状态）。
-            if (s.Schema < 7)
+            // 注意：这里用 Schema < 8 且不提前升 Schema——否则会把下面上游的
+            // 「Radial.HoldMs 240→400」（Schema < 7）变成死代码。统一在末尾升到 8。
+            if (s.Schema < 8)
             {
                 if (!s.Bindings.ContainsKey("R.tap2"))
                     s.Bindings["R.tap2"] = Actions.None();
-                s.Schema = 7;
+
+                // 旧的「鼠标中键」预设（Kind=mouse, Value=middle）收敛到上游的 middleclick：
+                // 圆盘编辑器只认 middleclick，下拉列表也不再有两条重复的中键。
+                // 保留用户原来的启用状态。
+                foreach (var key in new List<string>(s.Bindings.Keys))
+                {
+                    var b = s.Bindings[key];
+                    if (b != null && b.Kind == "mouse"
+                        && string.Equals(b.Value, "middle", StringComparison.OrdinalIgnoreCase))
+                    {
+                        bool en = b.Enabled;
+                        var nc = Actions.FromPreset("middleclick");
+                        nc.Enabled = en;
+                        s.Bindings[key] = nc;
+                    }
+                }
             }
 
             // 迁移：新版本新增的绑定键从此补上，用户已改过的键保持不变
@@ -430,8 +447,10 @@ namespace EdgePad
             if (s.Schema < 7)
             {
                 if (s.Radial.HoldMs == 240) s.Radial.HoldMs = 400;
-                s.Schema = 7;
             }
+
+            // 所有分步迁移跑完后统一升到当前版本号
+            if (s.Schema < 8) s.Schema = 8;
 
             if (s.ProfileSavedAt == default(DateTime))
             {

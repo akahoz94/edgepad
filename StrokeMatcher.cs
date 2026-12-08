@@ -30,6 +30,21 @@ namespace EdgePad
         {
             Id = id; Name = name; Closed = closed; Xs = xs; Ys = ys;
         }
+
+        /// <summary>深拷贝（方案导出/同步用：数组和动作都不能共享引用）。</summary>
+        public StrokeTemplate Clone()
+        {
+            return new StrokeTemplate
+            {
+                Id = Id,
+                Name = Name,
+                Closed = Closed,
+                Enabled = Enabled,
+                Xs = Xs == null ? null : (double[])Xs.Clone(),
+                Ys = Ys == null ? null : (double[])Ys.Clone(),
+                Action = Action == null ? null : Action.Clone(),
+            };
+        }
     }
 
     public sealed class StrokeMatch

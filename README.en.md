@@ -138,7 +138,7 @@ dotnet publish -c Release -r win-x64 --self-contained true \
 ## Self-checks
 
 ```bash
-EdgePad.exe --selftest        # gesture state machine, video mode, numpad, radial menu, traces & recorded gestures, 151 cases
+EdgePad.exe --selftest        # gesture state machine, video mode, numpad, radial menu, traces & recorded gestures, 156 cases
 EdgePad.exe --patterntest     # two-finger pattern recognition, 11 cases
 EdgePad.exe --migratetest     # settings migration, 26 cases
 EdgePad.exe --brightnesstest  # screen brightness read/write check

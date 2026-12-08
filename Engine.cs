@@ -1719,13 +1719,9 @@ namespace EdgePad
         /// <summary>模拟鼠标中键点击（按下并立即抬起，交给后台注入线程）。</summary>
         public static bool MiddleClick()
         {
-            var arr = new Native.INPUT[2];
-            arr[0].type = 0;                  // INPUT_MOUSE
-            arr[0].u.mi.dwFlags = 0x0020;     // MOUSEEVENTF_MIDDLEDOWN
-            arr[1].type = 0;
-            arr[1].u.mi.dwFlags = 0x0040;     // MOUSEEVENTF_MIDDLEUP
-            Injector.Post(arr);
-            return true;
+            // 复用 MouseAction 的原子「按下+抬起」批次：自动带 ClickSound 标记，
+            // 手势音已经响过，这两下不会再补一声点击音
+            return MouseAction.Click("middle");
         }
 
         /// <summary>滚一格（不是直接发，交给注入线程——SendInput 会阻塞 1~15ms）。</summary>
